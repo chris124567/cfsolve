@@ -407,7 +407,7 @@ pub(crate) fn page_resource_timing(
     let mut entries = vec![reduce(navigation, loading)];
     entries.extend(loads.iter().map(estimate));
     entries.push(reduce(navigation, loaded));
-    entries.push(timing.entry(post, navigation.started_ms));
+    entries.push(reduce(post, post.measurement()));
     entries.extend(loads.last().map(estimate));
     entries.push(reduce(
         iframe,

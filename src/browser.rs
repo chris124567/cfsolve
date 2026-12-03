@@ -3,9 +3,8 @@
 //!
 //! Fingerprint files use JSON and ignore unknown keys. The engine, transport, request headers,
 //! page and orchestrator timelines, resource timing, interaction, probe timings, and navigator
-//! are required. The challenge-page timeline is optional. Errors identify missing fields. The
-//! `browser` page layout section uses defaults when absent, but rejects invalid values,
-//! including `null`.
+//! are required. Errors identify missing fields. The `browser` page layout section uses defaults
+//! when absent, but rejects invalid values, including `null`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -41,9 +40,9 @@ pub struct Browser {
 pub(crate) struct Page {
     pub layout: Layout,
     pub timeline: Timeline,
-    /// Loader timestamps for widgets a challenge page's orchestrator renders, if the fingerprint
-    /// has them. The orchestrator renders once its first response arrives, later than sites do.
-    pub challenge_page_timeline: Option<Timeline>,
+    /// Loader timestamps for widgets a challenge page's orchestrator renders. The orchestrator
+    /// renders once its first response arrives, later than sites do.
+    pub challenge_page_timeline: Timeline,
     pub intervals: Intervals,
     pub orchestrator_pacing: OrchestratorPacing,
     /// Resource timing for fetches whose total duration is the only measurement available.
@@ -51,12 +50,11 @@ pub(crate) struct Page {
 }
 
 impl Page {
-    /// The loader timestamps for a widget embedded as `embedding`. Challenge-page widgets use
-    /// the challenge-page timeline when the fingerprint has one, else the site timeline.
+    /// The loader timestamps for a widget embedded as `embedding`.
     pub(crate) fn loader_timeline(&self, embedding: Embedding) -> &Timeline {
-        match (embedding, &self.challenge_page_timeline) {
-            (Embedding::ChallengePage, Some(timeline)) => timeline,
-            _ => &self.timeline,
+        match embedding {
+            Embedding::Site => &self.timeline,
+            Embedding::ChallengePage => &self.challenge_page_timeline,
         }
     }
 }
@@ -124,7 +122,7 @@ struct Fingerprint {
     #[serde(default)]
     browser: Layout,
     timeline: Timeline,
-    challenge_page_timeline: Option<Timeline>,
+    challenge_page_timeline: Timeline,
     intervals: Intervals,
     orchestrator: OrchestratorPacing,
     resource_timing: Reporting,
@@ -306,7 +304,14 @@ mod tests {
                 "durations": {"image": 5}, "startup_ms": 400, "pending_ms": 15}
         });
         fingerprint["transport"]["requests"] = tracked["transport"]["requests"].clone();
-        for section in ["timeline", "intervals", "resource_timing", "interaction"] {
+        let sections = [
+            "timeline",
+            "challenge_page_timeline",
+            "intervals",
+            "resource_timing",
+            "interaction",
+        ];
+        for section in sections {
             fingerprint[section] = tracked[section].clone();
         }
         for costs in ["proof_worker", "benchmark_worker"] {
@@ -362,6 +367,11 @@ mod tests {
                 "invalid value: integer `-1`",
             ),
             ("/timeline", None, "missing field `timeline`"),
+            (
+                "/challenge_page_timeline",
+                None,
+                "missing field `challenge_page_timeline`",
+            ),
             ("/intervals", None, "missing field `intervals`"),
             ("/resource_timing", None, "missing field `resource_timing`"),
             ("/interaction", None, "missing field `interaction`"),

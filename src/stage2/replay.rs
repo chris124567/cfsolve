@@ -297,6 +297,8 @@ pub struct Session<'session> {
     pub controller: Option<&'session str>,
     /// Definitions in the current iframe, used to translate audited globals.
     pub globals: &'session Globals,
+    /// The audit's code for `window.Array` in this build; see [`super::array_marker`].
+    pub array_marker: Option<String>,
 }
 
 impl Session<'_> {
@@ -323,6 +325,7 @@ impl Session<'_> {
                 .as_ref()
                 .context("the environment audit needs the iframe's trace")?;
             refresh_globals(groups, &self.globals.mapping(recorded), self.globals);
+            refresh_array(groups, self.array_marker.as_deref())?;
             refresh_trace(trace, groups, &probe.features, self.controller)?;
         }
         if let Some(values) = fields
@@ -459,6 +462,38 @@ fn refresh_globals(groups: &mut JsObject, mapping: &BTreeMap<String, String>, gl
     }
 }
 
+/// The audit's name for `window.Array`, which its classifier gives a build-specific code.
+const AUDITED_ARRAY: &str = "Array";
+
+/// Moves `window.Array` from the recorded build's code to this session's `marker`, keeping the
+/// group's position. A stale code identifies replayed answers.
+fn refresh_array(groups: &mut JsObject, marker: Option<&str>) -> Result<()> {
+    let is_array = |member: &JsValue| member.as_str() == Some(AUDITED_ARRAY);
+    let audited = groups
+        .values()
+        .filter_map(JsValue::as_array)
+        .any(|members| members.iter().any(is_array));
+    if !audited {
+        return Ok(());
+    }
+    let marker = marker.context("the environment audit needs the iframe's code for Array")?;
+    for (key, members) in mem::take(groups) {
+        let JsValue::Array(members) = members else {
+            groups.insert(key, members);
+            continue;
+        };
+        if members.is_empty() {
+            group(groups, key);
+            continue;
+        }
+        for member in members {
+            let key = if is_array(&member) { marker } else { &key };
+            group(groups, key.to_owned()).push(member);
+        }
+    }
+    Ok(())
+}
+
 /// Places this session's trace global in the audit group matching its trace frames. Uses the
 /// recovered controller frame as the second root, or the iframe callback frame if none was
 /// recovered.
@@ -536,6 +571,24 @@ mod tests {
     use super::*;
     use crate::challenge::installed::Installed;
     use crate::js;
+
+    /// Build b9d4778be3d9 audited `Array` as `D`; ea9f21c91213 audits it as `q0`.
+    #[test]
+    fn audited_array_takes_this_builds_code_in_place() {
+        let mut groups: JsObject = js::from_value(json!({
+            "N": ["alert"], "D": ["Array"], "f": ["openDatabase"], "empty": []
+        }))
+        .unwrap();
+        refresh_array(&mut groups, Some("q0")).unwrap();
+        assert_eq!(
+            serde_json::to_string(&groups).unwrap(),
+            r#"{"N":["alert"],"q0":["Array"],"f":["openDatabase"],"empty":[]}"#
+        );
+        // Without a recovered code, a stale one would be sent, so replay fails instead.
+        assert!(refresh_array(&mut groups, None).is_err());
+        let mut unaudited: JsObject = js::from_value(json!({"N": ["alert"]})).unwrap();
+        refresh_array(&mut unaudited, None).unwrap();
+    }
 
     #[test]
     fn audit_globals_keep_their_groups_under_current_names() {

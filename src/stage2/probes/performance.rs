@@ -12,7 +12,7 @@ use crate::engine::Engine;
 use crate::js::{JsObject, JsValue, json};
 use crate::listing::fold::{self, Frame, Known};
 use crate::listing::query;
-use crate::resource_timing::{LoadTiming, NEXT_HOP_PROTOCOL};
+use crate::resource_timing::{LoadTiming, NEXT_HOP_PROTOCOL, Reported, Timeline};
 use crate::stage2::analysis::recognize::ProbeView;
 use crate::stage2::records::ProbePlan;
 use crate::stage2::registry::Operation;
@@ -53,46 +53,53 @@ pub struct Measurement {
 }
 
 impl Measurement {
-    /// Builds `performance.getEntries()` for probe `index`. Includes navigation, Chromium
-    /// visibility, startup frame and paints, first POST and response frame, earlier probe
-    /// loads, and this probe's mark at `marked_ms`. Reports times at 0.1 ms resolution relative
-    /// to iframe navigation.
+    /// Builds `performance.getEntries()` for probe `index`. Includes the iframe's `navigation`,
+    /// Chromium visibility, startup frame and paints, first POST and response frame, earlier
+    /// probe loads, and this probe's mark at `marked_ms`. Reports times on the iframe's
+    /// `timeline`, as its first payload does.
     #[must_use]
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn observed(
         plan: &ProbePlan,
         index: usize,
-        navigation: &LoadTiming,
+        timeline: &Timeline,
+        navigation: &Reported,
         first_post: &LoadTiming,
         fetches: &[LoadTiming],
         mark_name: &str,
         marked_ms: i64,
         engine: Engine,
     ) -> Self {
-        let tenth = |ms: f64| (ms * 10.0).round() / 10.0;
-        let at = |wall_ms: f64| tenth(wall_ms - navigation.started_ms as f64);
-        let loaded = at(navigation.ended_ms());
-        let resource = |fetch: &LoadTiming, initiator: &str| {
-            let start = at(fetch.started_ms as f64);
-            let measured = fetch.measurement();
-            json!({"entryType": "resource", "name": fetch.url, "initiatorType": initiator,
-                "startTime": start, "requestStart": start, "responseEnd": at(fetch.ended_ms()),
-                "nextHopProtocol": NEXT_HOP_PROTOCOL,
-                "transferSize": measured.transfer_size,
-                "encodedBodySize": measured.body_size})
+        let resource = |reported: &Reported, initiator: &str| {
+            json!({"entryType": "resource", "name": reported.name, "initiatorType": initiator,
+                "startTime": reported.start, "duration": reported.duration,
+                "requestStart": reported.request_start,
+                "responseStart": reported.response_start,
+                "responseEnd": reported.response_end, "nextHopProtocol": NEXT_HOP_PROTOCOL,
+                "transferSize": reported.transfer_size,
+                "encodedBodySize": reported.body_size})
         };
         let long_animation_frame = |start: f64| {
             json!({"entryType": "long-animation-frame", "name": "long-animation-frame",
                 "startTime": start})
         };
         let chromium = engine == Engine::Chromium;
-        let mut entries = vec![json!({"entryType": "navigation", "name": navigation.url,
-            "type": "navigate", "startTime": 0, "duration": loaded})];
+        // iOS Safari reports no protocol for the iframe's navigation; Chrome reports the
+        // connection's.
+        let protocol = if chromium { NEXT_HOP_PROTOCOL } else { "" };
+        let mut entries = vec![json!({"entryType": "navigation", "name": navigation.name,
+            "type": "navigate", "startTime": navigation.start,
+            "duration": navigation.duration, "requestStart": navigation.request_start,
+            "responseStart": navigation.response_start,
+            "responseEnd": navigation.response_end, "nextHopProtocol": protocol,
+            "transferSize": navigation.transfer_size,
+            "encodedBodySize": navigation.body_size, "workerStart": 0})];
+        let post = timeline.resource(first_post);
         if chromium {
             // Chrome captures list the startup's long animation frame, then the first paints,
-            // before the first POST goes out.
-            let posted = at(first_post.started_ms as f64);
-            let between = |share: f64| tenth(loaded + (posted - loaded) * share);
+            // between the load event and the first POST.
+            let (loaded, posted) = (navigation.duration, post.start);
+            let between = |share: f64| timeline.at(loaded + (posted - loaded) * share);
             let painted = between(0.5);
             entries.extend([
                 json!({"entryType": "visibility-state", "name": "visible", "startTime": 0,
@@ -103,20 +110,20 @@ impl Measurement {
                     "startTime": painted}),
             ]);
         }
-        entries.push(resource(first_post, "xmlhttprequest"));
+        entries.push(resource(&post, "xmlhttprequest"));
         if chromium {
             // Running the response's program takes a long animation frame.
-            entries.push(long_animation_frame(at(first_post.ended_ms())));
+            entries.push(long_animation_frame(post.response_end));
         }
         // The image probe preloads its image with a link before loading it.
         let image_before = plan.probes().iter().any(|probe| {
             probe.index < index && matches!(probe.operation, Some(Operation::Image { .. }))
         });
         if image_before && let Some(image) = fetches.first() {
-            entries.push(resource(image, "link"));
+            entries.push(resource(&timeline.resource(image), "link"));
         }
         entries.push(json!({"entryType": "mark", "name": mark_name,
-            "startTime": at(marked_ms as f64), "duration": 0}));
+            "startTime": timeline.stamp(marked_ms as f64), "duration": 0}));
         Self { entries }
     }
 }

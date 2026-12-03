@@ -795,6 +795,7 @@ mod tests {
         let post = LoadTiming {
             url: "https://example.com/fo".into(),
             started_ms: 1_100,
+            started_sub_ms: 0.0,
             duration_ms: 250.0,
             waiting_ms: 0.0,
             receiving_ms: 0.0,

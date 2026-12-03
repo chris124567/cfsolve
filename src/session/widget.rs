@@ -195,7 +195,14 @@ async fn start_widget<'caller>(
         .referrer(&embedding_page.page.url, &iframe_url);
     let fetched = initial::fetch(client, sink, iframe_url, referrer).await?;
     let prepared = PreparedSession::try_new(&fetched.source, &fetched.iframe.url)?;
-    let (program, merged) = initial::merge(sink, &fetched, page, embedding_page, prepared)?;
+    let (program, merged) = initial::merge(
+        sink,
+        &fetched,
+        page,
+        embedding_page,
+        prepared,
+        client.engine(),
+    )?;
     save_encoder(sink, &program)?;
     let encoder = program.session_encoder()?;
     let body = encoder.encode(&merged.first);
@@ -327,7 +334,7 @@ pub(crate) struct WidgetSession<'caller> {
     pub arrived_ms: i64,
 }
 
-/// Embedding context: a site page or Cloudflare challenge page. WebKit uses a finer clock on
+/// Embedding context: a site page or Cloudflare challenge page. Both engines use a finer clock on
 /// challenge pages, and stored probe answers may differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Embedding {
@@ -335,15 +342,25 @@ pub(crate) enum Embedding {
     ChallengePage,
 }
 
+impl Embedding {
+    /// Clock behavior for the iframe and its workers in `engine`. Cloudflare's challenge page is
+    /// cross-origin isolated, so Chromium clamps to 5 µs there; captures measure 0.005 ms.
+    #[must_use]
+    pub(crate) fn clock_resolution(self, engine: Engine) -> Resolution {
+        match (engine, self) {
+            (Engine::Chromium, Self::Site) => Resolution::Chromium,
+            (Engine::Chromium, Self::ChallengePage) => Resolution::ChromiumIsolated,
+            (Engine::WebKit, Self::Site) => Resolution::WebKitMillisecond,
+            (Engine::WebKit, Self::ChallengePage) => Resolution::WebKitFine,
+        }
+    }
+}
+
 impl WidgetSession<'_> {
     /// Clock behavior for the iframe and its workers.
     #[must_use]
     pub(crate) fn clock_resolution(&self) -> Resolution {
-        match (self.client.engine(), self.embedding) {
-            (Engine::Chromium, _) => Resolution::Chromium,
-            (Engine::WebKit, Embedding::Site) => Resolution::WebKitMillisecond,
-            (Engine::WebKit, Embedding::ChallengePage) => Resolution::WebKitFine,
-        }
+        self.embedding.clock_resolution(self.client.engine())
     }
 
     fn channel(&self) -> Channel<'_> {

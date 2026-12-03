@@ -25,6 +25,7 @@ fn fetch(url: &str, started_ms: i64, duration_ms: f64) -> LoadTiming {
     LoadTiming {
         url: url.into(),
         started_ms,
+        started_sub_ms: 0.0,
         duration_ms,
         waiting_ms: 0.0,
         receiving_ms: 0.0,

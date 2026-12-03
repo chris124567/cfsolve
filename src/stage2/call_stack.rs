@@ -218,7 +218,7 @@ pub fn recover_probe(
 
 /// Recovers the stack outside a native method that a returned program calls while it starts,
 /// from the method call out to the page script's response handler that started the program
-/// (see [`ProgramCalls`]): the program's listener, any forwarder, and the handler.
+/// (see [`program_calls`]): the program's listener, any forwarder, and the handler.
 pub fn recover_program_call(
     source: &str,
     cases: &CaseOpcodes,
@@ -226,12 +226,8 @@ pub fn recover_program_call(
 ) -> Result<Geometry> {
     geometry(source, cases, |machine| {
         let mut frames = machine.method_call(call.opcode, call.passed)?;
-        let mut calls = ProgramCalls {
-            script: &machine.script,
-            found: Vec::new(),
-        };
-        calls.visit_program(machine.script.js().program);
-        let (arity, caller) = candidates::exactly_one(calls.found, "call of a returned program")?;
+        let found = program_calls(&machine.script);
+        let (arity, caller) = candidates::exactly_one(found, "call of a returned program")?;
         frames.extend(machine.listener(arity, "")?);
         frames.extend(caller);
         Ok(Chain {
@@ -633,8 +629,18 @@ const PROGRAM_CALLER: &str = "XMLHttpRequest.<anonymous>";
 /// Finds calls of a returned program in every function. The response handler runs a returned
 /// script as `new Function(code)(a, b)` and a returned program, which it compiles first, with
 /// the same arguments: directly as `program(a, b)`, or through a function forwarding its first
-/// parameter, as `forward(program, a, b)`, possibly through call helpers. Records the arguments
-/// passed to the program and the frames from the forwarder, if any, to the handler.
+/// parameter, as `forward(program, a, b)`, possibly through call helpers. Returns the number of
+/// arguments passed to each program and the frames from the forwarder, if any, to the handler.
+fn program_calls(script: &Script<'_>) -> Vec<(usize, Vec<Call>)> {
+    let mut calls = ProgramCalls {
+        script,
+        found: Vec::new(),
+    };
+    calls.visit_program(script.js().program);
+    calls.found
+}
+
+/// The visitor behind [`program_calls`].
 struct ProgramCalls<'a, 's> {
     script: &'s Script<'a>,
     found: Vec<(usize, Vec<Call>)>,
@@ -2560,14 +2566,9 @@ mod tests {
             function d(){var p;if(z)new F(t)(x,y);else p(x,y)}\
             function l(){var p,q=[];if(z)new F(t)(x,y);else(q,k)(p,x,y)}";
         with_script(source, |script| {
-            let mut calls = ProgramCalls {
-                script,
-                found: Vec::new(),
-            };
-            calls.visit_program(script.js().program);
-            let [(forwarded, through), (direct, called), (detached, local)] = &calls.found[..]
-            else {
-                panic!("expected three program calls, found {}", calls.found.len());
+            let found = program_calls(script);
+            let [(forwarded, through), (direct, called), (detached, local)] = &found[..] else {
+                panic!("expected three program calls, found {}", found.len());
             };
             assert_eq!((*forwarded, *direct, *detached), (2, 2, 2));
             assert_eq!(v8_names(through), ["k", PROGRAM_CALLER]);

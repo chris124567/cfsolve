@@ -14,7 +14,7 @@ use crate::resource_timing::LoadTiming;
 /// An active load, with an epoch start time and an [`Instant`] for its duration.
 pub(crate) struct Timer {
     started: Instant,
-    started_ms: i64,
+    started_us: i64,
 }
 
 impl Timer {
@@ -22,7 +22,7 @@ impl Timer {
     pub(crate) fn start() -> Self {
         Self {
             started: Instant::now(),
-            started_ms: performance_clock::epoch_ms(),
+            started_us: performance_clock::epoch_us(),
         }
     }
 
@@ -37,7 +37,8 @@ impl Timer {
         let duration_ms = self.elapsed_ms();
         LoadTiming {
             url: url.to_owned(),
-            started_ms: self.started_ms,
+            started_ms: self.started_us.div_euclid(1000),
+            started_sub_ms: self.started_us.rem_euclid(1000) as f64 / 1000.0,
             duration_ms,
             waiting_ms,
             receiving_ms: duration_ms - waiting_ms,

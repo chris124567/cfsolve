@@ -278,15 +278,6 @@ impl Reported {
     }
 
     fn fill(self, profile: &mut Value, notes: &mut Vec<String>) -> Result<()> {
-        // The challenge-page timeline is optional, so a profile may not have one to replace.
-        if !self.challenge_page_timelines.is_empty() {
-            let profile = profile
-                .as_object_mut()
-                .context("the profile is not an object")?;
-            profile
-                .entry("challenge_page_timeline")
-                .or_insert(Value::Null);
-        }
         let mut filled = |pointer: &str, value: Option<Value>, source: &str| -> Result<()> {
             let name = pointer.trim_start_matches('/').replace('/', ".");
             match value {

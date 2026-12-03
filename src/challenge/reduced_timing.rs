@@ -8,7 +8,7 @@ use oxc::syntax::operator::BinaryOperator;
 use crate::challenge::expression::{self, BuiltObject, ObjectField};
 use crate::js::ast::{self, Binding, Script};
 use crate::js::{JsObject, JsValue, json};
-use crate::resource_timing::{LoadTiming, Phases, ResourceMeasurement};
+use crate::resource_timing::{Reported, ResourceMeasurement};
 
 /// The resource timing property represented by an output field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,52 +59,45 @@ impl ResourceTiming {
         let response_end = entry.start + measured.duration;
         let response_start = response_end - measured.response;
         let request_start = response_start - measured.request;
-        let mut reduced = JsObject::new();
-        for (name, measure) in &self.fields {
-            let value = match measure {
-                Measure::Name => json!(entry.name),
-                Measure::Response => json!(measured.response.floor()),
-                Measure::Request => json!(measured.request.floor()),
-                Measure::Duration => json!(measured.duration.floor()),
-                Measure::Transfer => json!(measured.transfer_size),
-                Measure::Body => json!(measured.body_size),
-                Measure::Start => json!(entry.start),
-                Measure::RequestStart => json!(request_start),
-                Measure::ResponseStart => json!(response_start),
-                Measure::ResponseEnd => json!(response_end),
-                Measure::ExactDuration => json!(measured.duration),
-            };
-            reduced.insert(name.clone(), value);
-        }
-        JsValue::Object(reduced)
-    }
-
-    /// Converts measured phases from `load` to the session format. Times are relative to
-    /// `origin_ms`, the document navigation time in milliseconds since the Unix epoch.
-    #[must_use]
-    pub(crate) fn entry(&self, load: &LoadTiming, origin_ms: i64) -> JsValue {
-        self.reduce(&Entry {
-            name: &load.url,
-            start: (load.started_ms - origin_ms) as f64,
-            measured: load.measurement(),
+        self.build(|measure| match measure {
+            Measure::Name => json!(entry.name),
+            Measure::Response => json!(measured.response.floor()),
+            Measure::Request => json!(measured.request.floor()),
+            Measure::Duration => json!(measured.duration.floor()),
+            Measure::Transfer => json!(measured.transfer_size),
+            Measure::Body => json!(measured.body_size),
+            Measure::Start => json!(entry.start),
+            Measure::RequestStart => json!(request_start),
+            Measure::ResponseStart => json!(response_start),
+            Measure::ResponseEnd => json!(response_end),
+            Measure::ExactDuration => json!(measured.duration),
         })
     }
 
-    /// Splits the total document load time into navigation `phases`. Navigation starts at the
-    /// document's time origin.
+    /// Converts an entry of the iframe's own timeline to the session format.
     #[must_use]
-    pub(crate) fn navigation(
-        &self,
-        url: &str,
-        duration: f64,
-        bytes: u64,
-        phases: Phases,
-    ) -> JsValue {
-        self.reduce(&Entry {
-            name: url,
-            start: 0.0,
-            measured: ResourceMeasurement::estimated(duration, bytes, phases),
+    pub(crate) fn report(&self, entry: &Reported) -> JsValue {
+        self.build(|measure| match measure {
+            Measure::Name => json!(entry.name),
+            Measure::Response => json!((entry.response_end - entry.response_start).floor()),
+            Measure::Request => json!((entry.response_start - entry.request_start).floor()),
+            Measure::Duration => json!(entry.duration.floor()),
+            Measure::Transfer => json!(entry.transfer_size),
+            Measure::Body => json!(entry.body_size),
+            Measure::Start => json!(entry.start),
+            Measure::RequestStart => json!(entry.request_start),
+            Measure::ResponseStart => json!(entry.response_start),
+            Measure::ResponseEnd => json!(entry.response_end),
+            Measure::ExactDuration => json!(entry.duration),
         })
+    }
+
+    fn build(&self, value: impl Fn(Measure) -> JsValue) -> JsValue {
+        let reduced = self
+            .fields
+            .iter()
+            .map(|(name, measure)| (name.clone(), value(*measure)));
+        JsValue::Object(JsObject::from_iter(reduced))
     }
 }
 
@@ -203,9 +196,12 @@ mod tests {
 
     use super::*;
     use crate::js::ast::ParsedScript;
+    use crate::performance_clock::Resolution;
+    use crate::resource_timing::{LoadTiming, NavigationReporting, Phases, Reporting, Timeline};
 
-    /// Uses a 137 ms navigation that iOS Safari reported as 124 ms receiving the response and
-    /// zero time waiting for it.
+    /// iOS Safari reported a 137 ms navigation as 124 ms receiving the response and no time
+    /// waiting for it: the document's last byte arrived at 124 ms and its load event ended 13 ms
+    /// later.
     #[test]
     fn navigations_split_into_the_browsers_phases() {
         let timing = ResourceTiming {
@@ -217,23 +213,45 @@ mod tests {
                 ("d".into(), Measure::Duration),
                 ("t".into(), Measure::Transfer),
                 ("b".into(), Measure::Body),
+                ("s".into(), Measure::RequestStart),
+                ("e".into(), Measure::ResponseEnd),
             ],
         };
-        let webkit = Phases {
-            request: 0.0,
-            response: 0.9,
+        let document = LoadTiming {
+            url: "u".into(),
+            started_ms: 1_000_000,
+            started_sub_ms: 0.0,
+            duration_ms: 124.4,
+            waiting_ms: 0.0,
+            receiving_ms: 0.0,
+            body_bytes: 1,
+        };
+        let reporting = |request, response, load_ms| Reporting {
+            phases: Phases {
+                request: 0.07,
+                response: 0.04,
+            },
+            navigation: NavigationReporting {
+                phases: Phases { request, response },
+                load_ms,
+            },
+            request_lead_ms: 1.0,
+            sizes_exposed: false,
+        };
+        let navigation = |reporting| {
+            let timeline = Timeline::new(1_000_000, Resolution::WebKitMillisecond, reporting);
+            timing.report(&timeline.navigation(&document))
         };
         assert_eq!(
-            timing.navigation("u", 137.0, 1, webkit),
-            json!({"n": "u", "r": 123.0, "q": 0.0, "d": 137.0, "t": 301, "b": 1})
+            navigation(reporting(0.0, 1.0, 13.0)),
+            json!({"n": "u", "r": 124.0, "q": 0.0, "d": 137.0, "t": 301, "b": 1, "s": 0.0,
+                "e": 124.0})
         );
-        let chromium = Phases {
-            request: 0.07,
-            response: 0.04,
-        };
+        // Chromium waits for most of the fetch and starts the request after connecting.
         assert_eq!(
-            timing.navigation("u", 137.0, 1, chromium),
-            json!({"n": "u", "r": 5.0, "q": 9.0, "d": 137.0, "t": 301, "b": 1})
+            navigation(reporting(0.91, 0.037, 130.0)),
+            json!({"n": "u", "r": 5.0, "q": 113.0, "d": 254.0, "t": 301, "b": 1, "s": 6.0,
+                "e": 124.0})
         );
     }
 

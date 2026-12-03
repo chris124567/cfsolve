@@ -15,10 +15,10 @@ use crate::challenge::state::{Intervals, ScriptState};
 use crate::challenge::{payload, source};
 use crate::embedding_page::extra_params::{self, ApiScript, LoaderResponse};
 use crate::embedding_page::page::{Layout, PageSignals, RenderedPage, Widget};
-use crate::engine::{self, Lines};
+use crate::engine::{self, Engine, Lines};
 use crate::http::{self, BrowserClient, Iframe, PageDocument, ReferrerPolicy, ScriptLoad};
 use crate::js::{JsValue, Options, Payload, Window, json};
-use crate::resource_timing::LoadTiming;
+use crate::resource_timing::{LoadTiming, Reported, Timeline};
 use crate::script::Source;
 use crate::stage2::call_stack::{self, CaseOpcodes, ScriptPosition};
 use crate::stage2::payload::Environment;
@@ -143,9 +143,10 @@ pub(crate) struct Merged {
     pub selector_log: Option<String>,
     /// The resource timing entries the first payload reports.
     pub resources: Vec<JsValue>,
-    /// Start of iframe navigation in milliseconds since the Unix epoch. Resource timing uses this
-    /// as its time origin.
-    pub time_origin_ms: i64,
+    /// The iframe's performance clock, which reports its loads.
+    pub timeline: Timeline,
+    /// The iframe's navigation entry.
+    pub navigation: Reported,
     /// What the embedding page reported about itself in `extraParams`.
     pub page_signals: PageSignals,
 }
@@ -327,6 +328,7 @@ pub(crate) fn merge(
     page: &Page,
     embedding_page: &EmbeddingPage,
     prepared: PreparedSession<'_>,
+    engine: Engine,
 ) -> Result<(ExtractedProgram, Merged)> {
     // Recover merge and iframe state before modifying options. Both use the shared parse; state
     // recovery also reads bootstrap options.
@@ -340,14 +342,6 @@ pub(crate) fn merge(
             "Warning: this challenge expects api.js build {expected} but the page loaded {}; a browser would reload api.js before answering",
             embedding_page.script.build
         ));
-    }
-    if embedding_page.embedding == Embedding::ChallengePage
-        && page.challenge_page_timeline.is_none()
-    {
-        sink.progress(
-            "Warning: the fingerprint has no `challenge_page_timeline`, so this challenge-page \
-             widget reports a site's loader timestamps",
-        );
     }
     let message = extra_params::collect(
         &embedding_page.page,
@@ -383,15 +377,13 @@ pub(crate) fn merge(
         unset.len(),
         unset.join(", ")
     ));
-    let navigation = &fetched.navigation;
+    let resolution = embedding_page.embedding.clock_resolution(engine);
+    let origin_ms = fetched.navigation.started_ms;
+    let timeline = Timeline::new(origin_ms, resolution, page.resource_timing);
+    let navigation = timeline.navigation(&fetched.navigation);
     let resources = built.state.timing.as_ref().map_or_else(Vec::new, |timing| {
         vec![
-            timing.navigation(
-                &navigation.url,
-                navigation.duration_ms,
-                navigation.body_bytes,
-                page.resource_timing.navigation,
-            ),
+            timing.report(&navigation),
             embedding_page.script.reduced(timing),
         ]
     });
@@ -412,7 +404,8 @@ pub(crate) fn merge(
         globals: built.globals,
         selector_log: payload::selector_log(&built.program.payload_fields),
         resources,
-        time_origin_ms: navigation.started_ms,
+        timeline,
+        navigation,
         page_signals,
     };
     Ok((built.program, merged))

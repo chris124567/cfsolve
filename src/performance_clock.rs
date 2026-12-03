@@ -7,6 +7,9 @@
 //! producing values such as `23.300000000745058`. Use this module for all reported readings and
 //! differences to preserve that rounding behavior.
 //!
+//! Cross-origin isolated contexts, such as the widget on Cloudflare's challenge page, clamp to
+//! 5 µs instead, the same way.
+//!
 //! WebKit floors elapsed monotonic time. The iOS Safari 26.6 widget iframe uses whole
 //! milliseconds, giving a measured resolution of 1. Cloudflare's challenge page uses 20 µs
 //! steps calculated in seconds, yielding differences such as `0.01999999999998181`.
@@ -20,7 +23,7 @@ pub(crate) fn epoch_ms() -> i64 {
     epoch_us() / 1000
 }
 
-fn epoch_us() -> i64 {
+pub(crate) fn epoch_us() -> i64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since
         .expect("the wall clock reads after the epoch")
@@ -29,6 +32,8 @@ fn epoch_us() -> i64 {
 
 /// The coarse resolution of contexts that are not cross-origin isolated.
 const INTERVAL_US: i64 = 100;
+/// The resolution of cross-origin isolated contexts.
+const ISOLATED_INTERVAL_US: i64 = 5;
 
 /// WebKit's step on Cloudflare's challenge page, in seconds.
 const WEBKIT_FINE_STEP_S: f64 = 20e-6;
@@ -38,6 +43,9 @@ const WEBKIT_FINE_STEP_S: f64 = 20e-6;
 pub(crate) enum Resolution {
     /// Chrome's 100 µs intervals with jitter at each boundary.
     Chromium,
+    /// Chrome's 5 µs intervals with jitter, in a cross-origin isolated context such as
+    /// Cloudflare's own challenge page.
+    ChromiumIsolated,
     /// WebKit's whole milliseconds, in a site's widget iframe.
     WebKitMillisecond,
     /// WebKit's 20 µs steps, on Cloudflare's own challenge page.
@@ -69,7 +77,8 @@ impl PerformanceClock {
 
     fn with_origin(origin_us: i64, resolution: Resolution) -> Self {
         let origin_us = match resolution {
-            Resolution::Chromium => clamp(origin_us),
+            Resolution::Chromium => clamp(origin_us, INTERVAL_US),
+            Resolution::ChromiumIsolated => clamp(origin_us, ISOLATED_INTERVAL_US),
             Resolution::WebKitMillisecond | Resolution::WebKitFine => origin_us,
         };
         Self {
@@ -94,8 +103,12 @@ impl PerformanceClock {
     /// Returns `performance.now()` for monotonic time `now_us`.
     fn at(&self, now_us: i64) -> f64 {
         let elapsed_us = now_us - self.origin_us;
+        let clamped = |interval_us| {
+            clamp(now_us, interval_us) as f64 / 1000.0 - self.origin_us as f64 / 1000.0
+        };
         match self.resolution {
-            Resolution::Chromium => clamp(now_us) as f64 / 1000.0 - self.origin_us as f64 / 1000.0,
+            Resolution::Chromium => clamped(INTERVAL_US),
+            Resolution::ChromiumIsolated => clamped(ISOLATED_INTERVAL_US),
             Resolution::WebKitMillisecond => elapsed_us.div_euclid(1000) as f64,
             Resolution::WebKitFine => {
                 let seconds = elapsed_us as f64 / 1e6;
@@ -118,31 +131,31 @@ impl PerformanceClock {
 /// # Panics
 ///
 /// Panics if operating-system entropy is unavailable for the process secret.
-fn clamp(time_us: i64) -> i64 {
+fn clamp(time_us: i64, interval_us: i64) -> i64 {
     static SECRET: OnceLock<u64> = OnceLock::new();
     let secret = SECRET.get_or_init(|| {
         let mut bytes = [0; 8];
         getrandom::fill(&mut bytes).expect("drawing the time clamper secret");
         u64::from_le_bytes(bytes)
     });
-    clamp_with(time_us, *secret)
+    clamp_with(time_us, *secret, interval_us)
 }
 
-fn clamp_with(time_us: i64, secret: u64) -> i64 {
-    let remainder = time_us.rem_euclid(INTERVAL_US);
+fn clamp_with(time_us: i64, secret: u64, interval_us: i64) -> i64 {
+    let remainder = time_us.rem_euclid(interval_us);
     let boundary = time_us - remainder;
-    if remainder >= threshold(boundary, secret) {
-        boundary + INTERVAL_US
+    if remainder >= threshold(boundary, secret, interval_us) {
+        boundary + interval_us
     } else {
         boundary
     }
 }
 
-fn threshold(boundary_us: i64, secret: u64) -> i64 {
+fn threshold(boundary_us: i64, secret: u64, interval_us: i64) -> i64 {
     let hash = murmur3_fmix64(boundary_us as u64 ^ secret);
     // Match `TimeClamper::ToDouble` by scaling the top 53 bits to a fraction below one.
     let fraction = (hash >> 11) as f64 * (1.0 / (1u64 << 53) as f64);
-    (INTERVAL_US as f64 * fraction) as i64
+    (interval_us as f64 * fraction) as i64
 }
 
 fn murmur3_fmix64(mut value: u64) -> u64 {
@@ -194,16 +207,18 @@ mod tests {
     fn the_threshold_is_fixed_by_the_secret_and_boundary() {
         // With a fixed secret, each boundary has one threshold below which times round down.
         let boundary = 18_000_000_000;
-        for secret in [0, 1, 0xdead_beef] {
-            let cut = threshold(boundary, secret);
-            assert!((0..INTERVAL_US).contains(&cut));
-            for offset in 0..INTERVAL_US {
-                let expected = if offset >= cut {
-                    boundary + INTERVAL_US
-                } else {
-                    boundary
-                };
-                assert_eq!(clamp_with(boundary + offset, secret), expected);
+        for interval in [INTERVAL_US, ISOLATED_INTERVAL_US] {
+            for secret in [0, 1, 0xdead_beef] {
+                let cut = threshold(boundary, secret, interval);
+                assert!((0..interval).contains(&cut));
+                for offset in 0..interval {
+                    let expected = if offset >= cut {
+                        boundary + interval
+                    } else {
+                        boundary
+                    };
+                    assert_eq!(clamp_with(boundary + offset, secret, interval), expected);
+                }
             }
         }
     }
@@ -212,6 +227,7 @@ mod tests {
     fn a_new_context_starts_near_zero_and_never_runs_backwards() {
         for resolution in [
             Resolution::Chromium,
+            Resolution::ChromiumIsolated,
             Resolution::WebKitMillisecond,
             Resolution::WebKitFine,
         ] {

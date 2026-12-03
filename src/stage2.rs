@@ -9,6 +9,7 @@
 //! are assembled from recovered [`payload::Layout`] data.
 
 pub mod analysis;
+pub mod array_marker;
 mod audit_globals;
 pub(crate) mod benchmark;
 pub mod call_stack;

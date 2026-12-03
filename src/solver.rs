@@ -235,6 +235,7 @@ async fn open(
     let navigation = LoadTiming {
         url: page.url.to_string(),
         started_ms: performance_clock::epoch_ms() - i64::from(ESTIMATED_NAVIGATION_MS),
+        started_sub_ms: 0.0,
         duration_ms: f64::from(ESTIMATED_NAVIGATION_MS),
         waiting_ms: 0.0,
         receiving_ms: 0.0,
