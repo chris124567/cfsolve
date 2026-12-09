@@ -16,7 +16,7 @@ use url::Url;
 use crate::candidates;
 use crate::challenge::expression;
 use crate::js::ast::{self, Script};
-use crate::js::{JsValue, Options};
+use crate::js::{JsValue, Options, Window};
 use crate::script::Source;
 
 /// Whether `text` is a randomized name in the form newer builds use: `_` and 24 lowercase hex
@@ -159,6 +159,25 @@ pub(crate) fn expected_build(source: &Source) -> Option<String> {
     let mut builds = Builds::default();
     builds.visit_program(source.script().program);
     candidates::at_most_one_distinct(builds.0, "loader build").ok()?
+}
+
+/// String globals the script assigns at top level as `window.name = "literal"`. Some iframes
+/// append such an assignment after the VM, and a probe copies the value back.
+#[must_use]
+pub(crate) fn script_globals(source: &Source) -> Window {
+    let script = source.script();
+    let globals = script.program.body.iter().filter_map(|statement| {
+        let assignment = expression::assignment(statement)?;
+        let member = assignment.left.as_member_expression()?;
+        if assignment.operator != AssignmentOperator::Assign
+            || !script.is_global(member.object(), "window")
+        {
+            return None;
+        }
+        let value = JsValue::String(ast::static_str(&assignment.right)?.to_owned());
+        Some((ast::member_str(member)?.to_owned(), value))
+    });
+    globals.collect()
 }
 
 /// Identifies a payload template by its size and a field that reads the initial challenge type

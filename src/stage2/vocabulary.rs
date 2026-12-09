@@ -335,8 +335,8 @@ fn is_log_message(text: &str) -> bool {
         .is_some_and(|(cipher, iv)| is_base64(cipher) && is_base64(iv))
 }
 
-/// Aligns probe string sequences and pairs names between shared anchors. Requires equal counts
-/// on both sides. Also compares differing strings at matching positions to recover embedded
+/// Aligns probe string sequences and pairs names between shared anchors: all of them when both
+/// sides have equal counts, otherwise only the names directly after an anchor. Also compares differing strings at matching positions to recover embedded
 /// names.
 fn aligned_names<'a>(session: &'a [String], reference: &'a [String]) -> Vec<(&'a str, &'a str)> {
     // Collapse repeated API loads so duplicate reads for one call do not split runs used to
@@ -368,6 +368,15 @@ fn aligned_names<'a>(session: &'a [String], reference: &'a [String]) -> Vec<(&'a
         right_names.dedup();
         if left_names.len() == right_names.len() {
             pairs.extend(left_names.into_iter().zip(right_names));
+        } else if (i, j) != (0, 0)
+            && i < run.session
+            && j < run.reference
+            && is_name(session[i])
+            && is_name(reference[j])
+        {
+            // A build that drops or adds outputs inside a gap still stores the output computed
+            // by the strings just matched directly after them.
+            pairs.push((session[i], reference[j]));
         }
         if left_texts.len() == right_texts.len() {
             for (left, right) in left_texts.into_iter().zip(right_texts) {
@@ -566,13 +575,14 @@ mod tests {
         assert_eq!(vocabulary.to_reference(0, "OfJgC4"), "IOca9");
         assert_eq!(vocabulary.to_reference(0, "DgGDH1"), "DIEq4");
         assert_eq!(vocabulary.to_reference(0, "Qwer1"), "Asdf2");
-        for name in ["Vaqi1", "Zxcv3"] {
-            assert_eq!(
-                vocabulary.to_reference(0, name),
-                name,
-                "an uneven gap pairs nothing"
-            );
-        }
+        // An uneven gap pairs only the names directly after the matched run: the output the
+        // matched strings compute. A build that adds outputs leaves the rest unpaired.
+        assert_eq!(vocabulary.to_reference(0, "Vaqi1"), "Ijda0");
+        assert_eq!(
+            vocabulary.to_reference(0, "Zxcv3"),
+            "Zxcv3",
+            "only the leading name of an uneven gap pairs"
+        );
         let mut object = JsObject::from_iter([("IOca9".into(), json!(["DIEq4", "length"]))]);
         vocabulary.rewrite_to_session(0, &mut object);
         assert_eq!(

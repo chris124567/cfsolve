@@ -14,7 +14,7 @@ use super::channel::Submission;
 use super::timing::{self, Schedule, Timeline, Timer};
 use super::widget::{Embedding, WidgetSession};
 use crate::browser::{Profile, Solve};
-use crate::challenge::payload;
+use crate::challenge::{payload, source};
 use crate::engine::Engine;
 use crate::http::{self, FetchOptions};
 use crate::js::{self, JsObject, JsValue, Options, Payload, Window, json};
@@ -91,6 +91,7 @@ pub(crate) async fn prepare(session: &WidgetSession<'_>, solve: &Solve) -> Resul
         window.insert(log.clone(), json!(plan.selector_log(&options)));
     }
     window.extend(profile.window.clone());
+    observed.script_globals = source::script_globals(&session.fetched.source);
 
     if let Some((probe, Operation::PerformanceEntries { fields })) =
         plan.operation(Kind::PerformanceEntries)

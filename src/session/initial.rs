@@ -396,11 +396,14 @@ pub(crate) fn merge(
         first.len()
     ));
     sink.json("payload.json", &first)?;
+    // Script assignments run after the initial program installs its globals.
+    let mut window = built.window;
+    window.extend(source::script_globals(&fetched.source));
     let merged = Merged {
         audit_globals: built.audit_globals,
         first,
         state: built.state,
-        window: built.window,
+        window,
         globals: built.globals,
         selector_log: payload::selector_log(&built.program.payload_fields),
         resources,

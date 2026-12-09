@@ -57,14 +57,23 @@ impl ProxyKey {
     }
 
     /// Rewraps the seed in `body` with `real`, keeping the padding byte and frame. Rejects seeds
-    /// that do not unwrap to a value starting with the encoder's fixed byte.
-    pub(super) fn rewrap(&self, body: &str, alphabet: &str, real: &BigUint) -> Result<Rewrapped> {
+    /// that `real` cannot wrap without loss, and, once extraction has found the build's seed
+    /// marker, seeds that do not start with it.
+    pub(super) fn rewrap(
+        &self,
+        body: &str,
+        alphabet: &str,
+        real: &BigUint,
+        seed_marker: Option<u8>,
+    ) -> Result<Rewrapped> {
         let engine = codec::engine(alphabet)?;
         let envelope = Envelope::decode(body, &engine)?;
         let seed = codec::rsa(&envelope.wrapped_seed, &self.private, &self.modulus);
+        let marked = seed_marker.is_none_or(|marker| seed[0] == marker);
         ensure!(
-            seed[0] == codec::SEED_MARKER,
-            "the unwrapped seed is not the encoder's: refusing to forward it"
+            marked && BigUint::from_bytes_be(&seed) < *real,
+            "the unwrapped seed starts {:02x?}: refusing to forward it",
+            &seed[..8]
         );
         let padding = envelope.padding;
         let rewrapped = Envelope {
@@ -216,7 +225,7 @@ mod tests {
 
     fn encode(modulus: &BigUint, payload: &Value, seed: [u8; SEED_LENGTH]) -> String {
         let payload: JsObject = serde_json::from_value(payload.clone()).unwrap();
-        let codec = Codec::try_new(ALPHABET, modulus.clone(), SECRET).unwrap();
+        let codec = Codec::try_new(ALPHABET, modulus.clone(), SECRET, 2).unwrap();
         codec.encode(&payload, seed)
     }
 
@@ -238,11 +247,24 @@ mod tests {
     #[test]
     fn rewrap_rejects_garbage() {
         let [proxy, real, other] = keys();
-        assert!(proxy.rewrap("!!!", ALPHABET, &real.modulus).is_err());
-        let body = encode(&other.modulus, &json!({"a": 1}), [3; SEED_LENGTH]);
+        let other_body = encode(&other.modulus, &json!({"a": 1}), [3; SEED_LENGTH]);
+        let body = encode(&proxy.modulus, &json!({"a": 1}), [3; SEED_LENGTH]);
+        // The encoder's seeds start with 2, so a modulus starting with 1 cannot wrap them.
+        let narrow = BigUint::from(1u8) << (SEED_LENGTH * 8 - 8);
+        let rewrap = |body, real, marker| proxy.rewrap(body, ALPHABET, real, marker).is_ok();
+        assert!(!rewrap("!!!", &real.modulus, None));
         assert!(
-            proxy.rewrap(&body, ALPHABET, &real.modulus).is_err(),
-            "a body wrapped under another key does not open under the proxy's"
+            !rewrap(&other_body, &real.modulus, Some(2)),
+            "opens under another key"
+        );
+        assert!(rewrap(&body, &real.modulus, Some(2)));
+        assert!(
+            !rewrap(&body, &real.modulus, Some(3)),
+            "lacks the build's marker"
+        );
+        assert!(
+            !rewrap(&body, &narrow, None),
+            "cannot be rewrapped without loss"
         );
     }
 
@@ -257,7 +279,7 @@ mod tests {
         ];
         for payload in payloads {
             let body = encode(&proxy.modulus, &payload, [11; SEED_LENGTH]);
-            let rewrapped = proxy.rewrap(&body, ALPHABET, &real.modulus).unwrap();
+            let rewrapped = proxy.rewrap(&body, ALPHABET, &real.modulus, None).unwrap();
             assert_eq!(
                 rewrapped.body,
                 encode(&real.modulus, &payload, rewrapped.seed)

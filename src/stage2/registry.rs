@@ -20,7 +20,7 @@ use super::probes::{
 use super::{benchmark, proof};
 use crate::embedding_page::page::PageSignals;
 use crate::engine::Engine;
-use crate::js::{JsObject, JsValue};
+use crate::js::{JsObject, JsValue, Window};
 
 /// Whether a probe uses stored answers or current measurements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,6 +292,9 @@ pub struct Observed {
     pub benchmark: Option<benchmark::Measurement>,
     /// The stack probe's result, rebuilt from this session's script.
     pub stack: Option<String>,
+    /// Globals the iframe script assigns as `window.name = "literal"`, which the stack probe may
+    /// echo.
+    pub script_globals: Window,
 }
 
 impl Observed {
@@ -378,9 +381,10 @@ impl Operation {
             }
             Self::WorkerNavigator(fields) => Ok(fields.collect(&facts.navigator)),
             Self::DomMutation { fields } => fields.collect(),
-            Self::Stack { fields } => {
-                Ok(fields.collect(measured(observed.stack.as_deref(), "rebuilt stack")?))
-            }
+            Self::Stack { fields } => fields.collect(
+                measured(observed.stack.as_deref(), "rebuilt stack")?,
+                &observed.script_globals,
+            ),
             Self::Empty => Ok(JsObject::new()),
             Self::ErrorMessageLength {} | Self::Rects { .. } | Self::Replay { .. } => bail!(
                 "a {} probe is answered from the stored answers",

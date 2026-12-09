@@ -28,8 +28,6 @@ pub(crate) const KEY_LENGTH: usize = 16;
 const BLOCK_LENGTH: usize = 8;
 /// The frame's leading `fd 01` marker and version.
 const FRAME_MARKER: [u8; 2] = [0xfd, 1];
-/// The seed's first byte, which the encoder fixes to keep the seed below the modulus.
-pub(crate) const SEED_MARKER: u8 = 2;
 /// RSA public exponent used to encrypt seeds in every session.
 pub(crate) const PUBLIC_EXPONENT: u32 = 65_537;
 /// Serialized payloads shorter than this are never compressed.
@@ -44,26 +42,35 @@ pub(crate) struct Codec {
     alphabet: GeneralPurpose,
     pub(crate) modulus: BigUint,
     pub(crate) secret: [u8; KEY_LENGTH],
+    /// The seed's first byte, which the encoder fixes to keep the seed below the modulus. Builds
+    /// choose it: 2 in older ones, 3 in later ones.
+    pub(crate) seed_marker: u8,
 }
 
 impl Codec {
-    /// Requires 64 distinct printable ASCII characters and a modulus exactly as wide as the
-    /// seed.
+    /// Requires 64 distinct printable ASCII characters, a modulus exactly as wide as the seed,
+    /// and a seed marker that keeps every seed below the modulus.
     pub(crate) fn try_new(
         alphabet: &str,
         modulus: BigUint,
         secret: [u8; KEY_LENGTH],
+        seed_marker: u8,
     ) -> Result<Self> {
         ensure!(
             modulus.bits().div_ceil(8) == SEED_LENGTH as u64,
             "RSA modulus must be {SEED_LENGTH} bytes wide, not {} bits",
             modulus.bits()
         );
+        ensure!(
+            seed_marker < modulus.to_bytes_be()[0],
+            "seed marker {seed_marker} lets seeds reach the modulus"
+        );
         Ok(Self {
             alphabet_text: alphabet.to_owned(),
             alphabet: engine(alphabet)?,
             modulus,
             secret,
+            seed_marker,
         })
     }
 
@@ -74,7 +81,7 @@ impl Codec {
         let padding = (padded - frame.len()) as u8;
         frame.resize(padded, 0);
 
-        seed[0] = SEED_MARKER;
+        seed[0] = self.seed_marker;
         let key = frame_key(&seed, padding, &self.secret);
         apply(&mut frame, &key, encrypt_block);
         Envelope {
@@ -510,16 +517,20 @@ mod tests {
     fn rejects_parameters_the_encoding_cannot_use() {
         let modulus = BigUint::from(1u8) << (SEED_LENGTH * 8 - 1);
         let secret = [7; KEY_LENGTH];
-        assert!(Codec::try_new(ALPHABET, modulus.clone(), secret).is_ok());
+        assert!(Codec::try_new(ALPHABET, modulus.clone(), secret, 3).is_ok());
+        assert!(
+            Codec::try_new(ALPHABET, modulus.clone(), secret, 0x80).is_err(),
+            "a marker as large as the modulus's top byte lets the seed reach the modulus"
+        );
         for bad in [BigUint::ZERO, BigUint::from(3u8), modulus.clone() << 1] {
             assert!(
-                Codec::try_new(ALPHABET, bad, secret).is_err(),
+                Codec::try_new(ALPHABET, bad, secret, 2).is_err(),
                 "a zero or narrow modulus would reach modpow or under-size the envelope; a wide \
                  one would overflow it"
             );
         }
         for alphabet in [&ALPHABET[1..], "é".repeat(32).as_str(), &"A".repeat(64)] {
-            assert!(Codec::try_new(alphabet, modulus.clone(), secret).is_err());
+            assert!(Codec::try_new(alphabet, modulus.clone(), secret, 2).is_err());
         }
     }
 

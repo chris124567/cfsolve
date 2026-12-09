@@ -187,7 +187,7 @@ impl<'source> PreparedSession<'source> {
             initialize_key,
             installed,
             bootstrap: root.bootstrap,
-            codec: Codec::try_new(&root.alphabet, root.modulus, secret)?,
+            codec: Codec::try_new(&root.alphabet, root.modulus, secret, root.seed_marker)?,
             payload_fields,
         };
         Ok(Self { script, program })
@@ -218,6 +218,7 @@ struct Root {
     key_transform: String,
     alphabet: String,
     modulus: BigUint,
+    seed_marker: u8,
     bootstrap: String,
 }
 
@@ -233,6 +234,7 @@ impl Root {
                 literals.visit_function_body(root);
             }))?,
             modulus: rsa_modulus(script, root)?,
+            seed_marker: seed_marker(script, root)?,
             bootstrap: bootstrap(script, root),
         })
     }
@@ -308,17 +310,70 @@ pub(crate) fn base64_alphabet(candidates: impl IntoIterator<Item = String>) -> R
 /// Finds the `BigInt("0x...")` modulus wide enough to encrypt the seed.
 fn rsa_modulus(script: Script<'_>, root: &FunctionBody<'_>) -> Result<BigUint> {
     let moduli = expression::assignments(root)
-        .filter_map(|assignment| big_int(script, &assignment.right))
+        .filter_map(|assignment| ast::static_str(big_int(script, &assignment.right)?))
         .filter_map(|literal| BigUint::parse_bytes(literal.strip_prefix("0x")?.as_bytes(), 16))
         .filter(|modulus| modulus.bits().div_ceil(8) == SEED_LENGTH as u64);
     candidates::exactly_one(moduli, "RSA modulus")
 }
 
-/// The string the global `BigInt` is called with.
-fn big_int<'a>(script: Script<'_>, expression: &Expression<'a>) -> Option<&'a str> {
-    let (name, arguments) = ast::direct_call(expression)?;
+/// Finds the byte the encoder writes over the first byte of its seed right after randomizing
+/// it: `seed[0] = 3`, or `seed[0] = Number(two)` after `two = BigInt(2)` in older builds. A later
+/// `seed[0] = 0` clears the byte after wrapping and is not the marker.
+fn seed_marker(script: Script<'_>, root: &FunctionBody<'_>) -> Result<u8> {
+    let markers = root.statements.windows(2).filter_map(|pair| {
+        let Statement::ExpressionStatement(randomize) = &pair[0] else {
+            return None;
+        };
+        let (_, [Argument::Identifier(seed)]) =
+            ast::method_call(&randomize.expression, "getRandomValues")?
+        else {
+            return None;
+        };
+        let assignment = expression::assignment(&pair[1])?;
+        let AssignmentTarget::ComputedMemberExpression(member) = &assignment.left else {
+            return None;
+        };
+        let Expression::Identifier(target) = &member.object else {
+            return None;
+        };
+        (script.binding(target) == script.binding(seed)
+            && ast::index_literal(&member.expression) == Some(0))
+        .then_some(&assignment.right)
+    });
+    let marker = candidates::exactly_one(markers, "seed marker write")?;
+    let value = match ast::direct_call(marker) {
+        Some((callee, [Argument::Identifier(variable)]))
+            if callee.name == "Number" && script.symbol(callee).is_none() =>
+        {
+            let variable = script.binding(variable);
+            let values = expression::assignments(root).filter_map(|assignment| {
+                let AssignmentTarget::AssignmentTargetIdentifier(target) = &assignment.left else {
+                    return None;
+                };
+                if script.binding(target) != variable {
+                    return None;
+                }
+                ast::number(big_int(script, &assignment.right)?)
+            });
+            candidates::exactly_one(values, "seed marker value")?
+        }
+        _ => ast::number(marker).context("the seed marker is not a number")?,
+    };
+    ast::array_index(value)
+        .and_then(|value| u8::try_from(value).ok())
+        .context("the seed marker is not a byte")
+}
+
+/// The argument of a call to the global `BigInt`.
+fn big_int<'b, 'a>(
+    script: Script<'_>,
+    expression: &'b Expression<'a>,
+) -> Option<&'b Expression<'a>> {
+    let (name, [argument]) = ast::direct_call(expression)? else {
+        return None;
+    };
     let global = name.name == "BigInt" && script.symbol(name).is_none();
-    ast::static_str(arguments.first()?.as_expression()?).filter(|_| global)
+    argument.as_expression().filter(|_| global)
 }
 
 /// Returns source for the IIFE without browser activity. Keeps VM tables, declarations, key
@@ -556,5 +611,24 @@ mod tests {
         );
         assert!(!defines_p3("P3 = 1;"));
         assert!(!defines_p3("P3 = (function() {}, 1);"));
+    }
+
+    #[test]
+    fn reads_the_seed_marker_in_both_spellings() {
+        let marker = |write: &str| {
+            let source = format!(
+                "function root() {{ two = BigInt(2); s = new Uint8Array(128); \
+                 crypto.getRandomValues(s); s[0] = {write}; w = f(s); s[0] = 0; }}"
+            );
+            let parsed = ParsedScript::parse("t.js", &source).unwrap();
+            let script = parsed.script();
+            let Statement::FunctionDeclaration(root) = &script.program.body[0] else {
+                unreachable!("the source is one function declaration");
+            };
+            seed_marker(script, root.body.as_ref().unwrap()).ok()
+        };
+        assert_eq!(marker("3"), Some(3));
+        assert_eq!(marker("Number(two)"), Some(2));
+        assert_eq!(marker("256"), None);
     }
 }

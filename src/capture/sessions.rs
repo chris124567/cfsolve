@@ -113,6 +113,8 @@ pub(super) struct Session {
     alphabet: Option<String>,
     #[serde(serialize_with = "as_text")]
     secret: Option<[u8; KEY_LENGTH]>,
+    /// The build's seed marker, which rewrapping checks once extraction recovers it.
+    seed_marker: Option<u8>,
     /// Whether capture succeeded. Only complete sessions can become stored answers.
     complete: bool,
     /// The reason capture is incomplete.
@@ -155,6 +157,7 @@ impl Sessions {
                 proxy_modulus: self.proxy_key.modulus.clone(),
                 alphabet: None,
                 secret: None,
+                seed_marker: None,
                 complete: true,
                 notes: Vec::new(),
                 posts: Vec::new(),
@@ -198,11 +201,14 @@ impl Sessions {
     /// Re-encrypts session `index`'s POST seed with the real modulus.
     pub(super) fn rewrap(&self, index: usize, body: &str) -> Result<Rewrapped> {
         let sessions = self.lock();
-        let Session {
-            iframe, alphabet, ..
-        } = &sessions[index];
-        let alphabet = alphabet.as_ref().unwrap_or(&iframe.scanned_alphabet);
-        self.proxy_key.rewrap(body, alphabet, &iframe.real_modulus)
+        let session = &sessions[index];
+        let iframe = &session.iframe;
+        let alphabet = session
+            .alphabet
+            .as_ref()
+            .unwrap_or(&iframe.scanned_alphabet);
+        self.proxy_key
+            .rewrap(body, alphabet, &iframe.real_modulus, session.seed_marker)
     }
 
     /// Decrypts each session's payloads and writes its log under `out_dir`.
@@ -254,8 +260,19 @@ impl Session {
         if codec.alphabet_text != self.iframe.scanned_alphabet {
             self.poison("the pipeline alphabet differs from the scanned one");
         }
+        // POSTs rewrapped before extraction finished were forwarded without the marker check.
+        let marker = format!("{:02x}", codec.seed_marker);
+        let unmarked = |seed: &String| !seed.starts_with(&marker);
+        for post in &self.posts {
+            if post.seed.as_ref().is_some_and(unmarked) {
+                self.complete = false;
+                self.notes
+                    .push(format!("POST {}: the seed lacks marker {marker}", post.url));
+            }
+        }
         self.alphabet = Some(codec.alphabet_text);
         self.secret = Some(codec.secret);
+        self.seed_marker = Some(codec.seed_marker);
     }
 
     /// Decrypts POST payloads after extraction supplies the secret. Marks capture incomplete if

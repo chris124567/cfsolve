@@ -3,10 +3,11 @@
 
 use std::collections::BTreeSet;
 
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use crate::candidates;
-use crate::js::{JsObject, json};
+use crate::js::{JsObject, Window, json};
 use crate::listing::Index;
 use crate::stage2::analysis::recognize::ProbeView;
 use crate::stage2::call_stack::ProbeCalls;
@@ -18,14 +19,61 @@ pub struct Fields {
     pub result: String,
     /// Absent when the probe's calls have another shape.
     pub calls: Option<ProbeCalls>,
+    /// A second field copying a window global the iframe script assigns, in builds whose probe
+    /// stores `globalThis.window[global]` after the stack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub echo: Option<Echo>,
+}
+
+/// `record[field] = globalThis.window[global]`. The probe's strings do not place `global`
+/// reliably, so the candidates are its names that are neither header names nor outputs; the one
+/// the iframe script assigns is chosen when collecting.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Echo {
+    pub field: String,
+    pub candidates: BTreeSet<String>,
 }
 
 impl Fields {
-    /// The record holding the rebuilt `stack`.
-    #[must_use]
-    pub fn collect(&self, stack: &str) -> JsObject {
-        JsObject::from_iter([(self.result.clone(), json!(stack))])
+    /// The record holding the rebuilt `stack` and, if the probe echoes one, the window global
+    /// among `script_globals`, the globals the iframe script assigns.
+    pub fn collect(&self, stack: &str, script_globals: &Window) -> Result<JsObject> {
+        let mut record = JsObject::from_iter([(self.result.clone(), json!(stack))]);
+        if let Some(echo) = &self.echo {
+            let assigned = echo
+                .candidates
+                .iter()
+                .filter_map(|name| script_globals.get(name));
+            let value = candidates::exactly_one(assigned, "echoed window global")?;
+            record.insert(echo.field.clone(), value.clone());
+        }
+        Ok(record)
     }
+}
+
+/// Recognizes a probe that writes two outputs besides the header's, in execution order: the
+/// stack, then a window global copied from the iframe script. Returns the stack's field and the
+/// echo; the global's name is among the probe's other names (see [`Echo`]).
+fn echo(
+    features: &[String],
+    writes: &[String],
+    header: &BTreeSet<String>,
+) -> Option<(String, Echo)> {
+    let is_output = |name: &String| vocabulary::is_hex_name(name) && !header.contains(name);
+    let outputs: Vec<&String> = writes.iter().filter(|name| is_output(name)).collect();
+    let [result, field] = outputs[..] else {
+        return None;
+    };
+    let candidates = features
+        .iter()
+        .filter(|name| is_output(name) && !outputs.contains(name))
+        .cloned()
+        .collect();
+    let echo = Echo {
+        field: field.clone(),
+        candidates,
+    };
+    Some((result.clone(), echo))
 }
 
 /// Finds the closure called by the probe function at `entry` to construct `new Error()`.
@@ -157,13 +205,21 @@ fn decoded_result_field(features: &[String], header: &BTreeSet<String>) -> Optio
 }
 
 pub(crate) fn recognize(probe: &ProbeView<'_>) -> Option<Fields> {
-    result_field(probe.session_features, probe.header)
-        .or_else(|| encoded_result_field(probe.session_features, probe.header))
-        .or_else(|| decoded_result_field(probe.session_features, probe.header))
-        .map(|result| Fields {
-            result,
-            calls: calls(probe.index, probe.entry),
-        })
+    let (features, header) = (probe.session_features, probe.header);
+    let (result, echo) = match echo(features, &probe.writes.fields, header) {
+        Some((result, echo)) => (result, Some(echo)),
+        None => {
+            let result = result_field(features, header)
+                .or_else(|| encoded_result_field(features, header))
+                .or_else(|| decoded_result_field(features, header))?;
+            (result, None)
+        }
+    };
+    Some(Fields {
+        result,
+        calls: calls(probe.index, probe.entry),
+        echo,
+    })
 }
 
 #[cfg(test)]
@@ -236,5 +292,67 @@ mod tests {
             );
             assert!(encoded_result_field(&features, &BTreeSet::new()).is_none());
         }
+    }
+
+    /// Strings and writes from a 9bc446e81c12 session, whose probe stores the stack and then the
+    /// window global `_7ba6…` that the iframe script assigns. The global is chosen among the
+    /// other names by what the script assigns.
+    #[test]
+    fn the_second_output_echoes_a_global_the_script_assigns() {
+        let features = [
+            "_716678e2ffe5ded90c4cafd9",
+            "atob",
+            "__proto__",
+            "globalThis",
+            "_c572254fc71e2215f01fb640",
+            "_07ae124c70feb1bef6c175de",
+            "stack",
+            "_1f14172608f70efa6644fba9",
+            "globalThis",
+            "window",
+            "_7ba6d5ae23fed832fb2c3ae7",
+            "_716678e2ffe5ded90c4cafd9",
+            "eval",
+            "this",
+        ]
+        .map(str::to_owned);
+        let header = BTreeSet::from([
+            "_716678e2ffe5ded90c4cafd9".to_owned(),
+            "_c572254fc71e2215f01fb640".to_owned(),
+        ]);
+        let writes = [
+            "_c572254fc71e2215f01fb640",
+            "__proto__",
+            "_07ae124c70feb1bef6c175de",
+            "_1f14172608f70efa6644fba9",
+        ]
+        .map(str::to_owned);
+        let (result, found) = echo(&features, &writes, &header).unwrap();
+        assert_eq!(result, "_07ae124c70feb1bef6c175de");
+        assert_eq!(
+            found,
+            Echo {
+                field: "_1f14172608f70efa6644fba9".into(),
+                candidates: BTreeSet::from(["_7ba6d5ae23fed832fb2c3ae7".into()]),
+            }
+        );
+        assert!(
+            echo(&features, &writes[..3], &header).is_none(),
+            "one output"
+        );
+        let fields = Fields {
+            result,
+            calls: None,
+            echo: Some(found),
+        };
+        let globals: Window = [("_7ba6d5ae23fed832fb2c3ae7".to_owned(), json!("token"))]
+            .into_iter()
+            .collect();
+        let record = fields.collect("Error\n    at x", &globals).unwrap();
+        assert_eq!(
+            record.get("_1f14172608f70efa6644fba9"),
+            Some(&json!("token"))
+        );
+        assert!(fields.collect("", &Window::default()).is_err());
     }
 }

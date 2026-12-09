@@ -17,7 +17,7 @@ use tokio_rustls::TlsConnector;
 use super::{CA_HOST, CA_PATH, CaptureProxy, Config};
 use crate::capture::rsa::ProxyKey;
 use crate::capture::{CertificateAuthority, UpstreamProxy, head};
-use crate::challenge::codec::{self, Codec, KEY_LENGTH, SEED_LENGTH};
+use crate::challenge::codec::{Codec, KEY_LENGTH, SEED_LENGTH};
 use crate::fingerprint::Transport;
 use crate::http;
 use crate::js::JsObject;
@@ -193,11 +193,11 @@ async fn mitm_rewrites_iframes_and_rewraps_posts() {
     // encoder would have built under the real modulus. This POST binds the ray to the first
     // session before the next GET opens another session.
     let mut seed = [42; SEED_LENGTH];
-    seed[0] = codec::SEED_MARKER;
+    seed[0] = 2;
     let payload: JsObject =
         serde_json::from_value(json!({"1": {"a": [1, 2, {"b": "x"}]}, "counter": 39})).unwrap();
     let encode = |modulus| {
-        let encoder = Codec::try_new(ALPHABET, modulus, SECRET).unwrap();
+        let encoder = Codec::try_new(ALPHABET, modulus, SECRET, 2).unwrap();
         encoder.encode(&payload, seed)
     };
     let browser_body = encode(proxy_modulus);

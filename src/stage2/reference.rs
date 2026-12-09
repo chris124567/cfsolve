@@ -31,114 +31,118 @@ pub(crate) static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
 });
 
 /// The challenge option (`_cf_chl_opt`) naming the platform segment of a probe's request path.
-pub(crate) const PLATFORM_OPTION: &str = "_ee1c6c0df0590cee52fa46fc";
+pub(crate) const PLATFORM_OPTION: &str = "_69967acd6136acf42778a88e";
 /// The option holding the session's ray, which the worker fetch requests.
-pub(crate) const RAY_OPTION: &str = "_20ce444cb9a1a9a908dfac33";
+pub(crate) const RAY_OPTION: &str = "_6926f282733b5d2c52b9f62a";
 /// The option holding the nonce the worker fetch requests.
-pub(crate) const NONCE_OPTION: &str = "_2454ea6b7c2229518801e0ea";
+pub(crate) const NONCE_OPTION: &str = "_d21a74caac686e57d732ac9a";
 
 /// Shared result field used by clock and private-token probes.
-pub(crate) const SHARED_RESULT: &str = "_815bfea490be4a51b658f4ea";
+pub(crate) const SHARED_RESULT: &str = "_b74b827c87587b420202c158";
 
 /// What the clock probe reports when its worker fails.
-pub(crate) const CLOCK_FALLBACK: &str = "_b0e8c307d128bc4b6648f186";
+pub(crate) const CLOCK_FALLBACK: &str = "_037ae6da0d49e0d1f3e49252";
 
-pub(crate) const DATES_TODAY: &str = "_3fb0151e3d8eb345b03305f1";
-pub(crate) const DATES_OFFSET: &str = "_d66c32b25785aeb8163919e2";
-pub(crate) const DATES_ZONE: &str = "_6ef1b1ed8065763cd721b71e";
+pub(crate) const DATES_TODAY: &str = "_67ba850f53c90a15973a8c94";
+pub(crate) const DATES_OFFSET: &str = "_424bc2db3cbb919d7b104ce4";
+pub(crate) const DATES_ZONE: &str = "_96fe5cf1449fb06edf0a1e89";
+/// A new document's `lastModified`, the local time formatted `MM/DD/YYYY hh:mm:ss`.
+pub(crate) const DATES_LAST_MODIFIED: &str = "_c608fec373b9690293e59fc1";
+/// The probe's current `Date` in epoch milliseconds.
+pub(crate) const DATES_NOW: &str = "_36c84af944d0e8dadc72c700";
 
-pub(crate) const DOM_MUTATION_RESULT: &str = "_e9ffc9c8d8e703c447a5550e";
+pub(crate) const DOM_MUTATION_RESULT: &str = "_aac7cb2704d14b2b05fbd17d";
 
 // Environment and environment-audit names with session-specific replay patches.
 
 /// The environment probe's `document.referrer`.
-pub(crate) const ENVIRONMENT_REFERRER: &str = "_6102c1d5b624509da6ce780c";
+pub(crate) const ENVIRONMENT_REFERRER: &str = "_debf2c25c37059dc35055aca";
 /// The audit's groups of readers, by the value they read.
-pub(crate) const ENVIRONMENT_AUDIT_GROUPS: &str = "_a5158ba5ed5c4720b5a08644";
+pub(crate) const ENVIRONMENT_AUDIT_GROUPS: &str = "_d519ada7d0702fb9350985af";
 /// The audit's measured values.
-pub(crate) const ENVIRONMENT_AUDIT_VALUES: &str = "_0f16c32c58c3963023436c07";
+pub(crate) const ENVIRONMENT_AUDIT_VALUES: &str = "_ec56ae994aa67aa7979b6220";
 /// Navigation decoded size minus a Server-Timing duration.
-pub(crate) const ENVIRONMENT_AUDIT_REDUCTION: &str = "_2095dd929e260ec6b7c98f09";
+pub(crate) const ENVIRONMENT_AUDIT_REDUCTION: &str = "_2dad0a73e407efb8c37cc743";
 /// Navigation decoded size.
-pub(crate) const ENVIRONMENT_AUDIT_DECODED: &str = "_ac6968497dd78cffbc668d60";
+pub(crate) const ENVIRONMENT_AUDIT_DECODED: &str = "_2f2cc65278a5f3996e2a31f8";
 /// Navigation encoded size.
-pub(crate) const ENVIRONMENT_AUDIT_ENCODED: &str = "_ea328aa3373ce5a149b597bf";
+pub(crate) const ENVIRONMENT_AUDIT_ENCODED: &str = "_1f5d2d272ea9f65ea5ee719f";
 /// Whether the probe's frame supports touch events.
-pub(crate) const ENVIRONMENT_AUDIT_TOUCH: &str = "_cba309ecd60c6180a4137cd3";
+pub(crate) const ENVIRONMENT_AUDIT_TOUCH: &str = "_2ee296476bce6e2efca84ec9";
 /// The probe frame's `isSecureContext` value.
-pub(crate) const ENVIRONMENT_AUDIT_SECURE: &str = "_6836f44b158804c90d36f209";
+pub(crate) const ENVIRONMENT_AUDIT_SECURE: &str = "_f1b3f4f8f4acaf94bd4c6c14";
 /// The value of `Notification.permission`.
-pub(crate) const ENVIRONMENT_AUDIT_PERMISSION: &str = "_a7f607190536e1fd7a462834";
+pub(crate) const ENVIRONMENT_AUDIT_PERMISSION: &str = "_2a3292ccf401d69d66e44a63";
 
 /// The isolation probe's results for blocked evaluation and cross-origin history writes.
 pub(crate) const ISOLATION_FAILURE_FIELDS: [&str; 2] =
-    ["_40884206a7d7a7d0595ca58b", "_de1b69212689cce96d875593"];
-pub(crate) const STYLESHEETS_TEXT: &str = "_3b4b6076c723388750400066";
-pub(crate) const STYLESHEETS_HASH: &str = "_4e8c80a45395786fa33dcfa5";
+    ["_ae028f7a976345c1d1121ccd", "_1df2c5fc9f71424e23f213d6"];
+pub(crate) const STYLESHEETS_TEXT: &str = "_aea40acd49913f72a35563b5";
+pub(crate) const STYLESHEETS_HASH: &str = "_b55f3537afd19615b0654f4c";
 
-pub(crate) const ERROR_MESSAGE_LENGTH_RESULT: &str = "_a82288c92f5a7cab0ff6cc4d";
+pub(crate) const ERROR_MESSAGE_LENGTH_RESULT: &str = "_27848b5acf043f3bb5418f5d";
 
-pub(crate) const IMAGE_WIDTH: &str = "_a851504ed44460ec74e43d51";
-pub(crate) const IMAGE_HEIGHT: &str = "_e06b3632b6c39abed5c416f7";
-pub(crate) const IMAGE_EFFECTIVE_TYPE: &str = "_395be4e54100b78c3c5f8740";
-pub(crate) const IMAGE_ONLINE: &str = "_25f7582d3d71e2e111ec6f83";
-pub(crate) const IMAGE_COMPLETE: &str = "_aa221f3c1c2802afeecd96c3";
-pub(crate) const IMAGE_NATURAL_WIDTH: &str = "_7a1dfc39661dd9635962a698";
-pub(crate) const IMAGE_TIMESTAMP: &str = "_5b568d06de2cd5df53ee489c";
+pub(crate) const IMAGE_WIDTH: &str = "_fad4a0a5e207337ccfad84ba";
+pub(crate) const IMAGE_HEIGHT: &str = "_0bf7bcb229e4db4b973acbfa";
+pub(crate) const IMAGE_EFFECTIVE_TYPE: &str = "_1774fb120e3bde0ba1f07419";
+pub(crate) const IMAGE_ONLINE: &str = "_5951cc9e60a9e2b118674133";
+pub(crate) const IMAGE_COMPLETE: &str = "_fae63c7b54b35787cb81f3e0";
+pub(crate) const IMAGE_NATURAL_WIDTH: &str = "_326b58a597c5c29135083865";
+pub(crate) const IMAGE_TIMESTAMP: &str = "_7e6003728f3232390169cec7";
 /// What the probe reports as both dimensions when the image fails to load.
-pub(crate) const IMAGE_LOAD_ERROR: &str = "_f57ed1c1c108e0f457d2e5f1";
+pub(crate) const IMAGE_LOAD_ERROR: &str = "_5ff519dcb995c67d08fdb738";
 /// Dimension values reported before the image load finishes.
-pub(crate) const IMAGE_PENDING: &str = "_1f79d4cbeb9b0a6578599f73";
+pub(crate) const IMAGE_PENDING: &str = "_21697096faf7be34c0b7e3f8";
 /// The key the probe's worker replies with when its deadline passes.
-pub(crate) const IMAGE_WORKER_TIMEOUT: &str = "_0bc7e7d5bbff649423910a9f";
+pub(crate) const IMAGE_WORKER_TIMEOUT: &str = "_25c59dc76a94e3fca9aa6ae7";
 /// A name the probe shares with the other probes that await a promise.
-pub(crate) const IMAGE_AWAITING: &str = "_04189e7ea1d798d48a9b5701";
+pub(crate) const IMAGE_AWAITING: &str = "_2c4973978aa16c7800cc4d26";
 
-pub(crate) const MEDIA_STATE: &str = "_17c3f4244ac51af63498d705";
-pub(crate) const MEDIA_CODECS: &str = "_66838f53b1037b90eb6ceb99";
-pub(crate) const MEDIA_CANDIDATES: &str = "_fab3815a2fecc0995e4d60d5";
-pub(crate) const MEDIA_SDP: &str = "_0614fbf5fd71292d24bb5330";
-pub(crate) const MEDIA_SUPPORT: &str = "_0073ce10aa61a3b545af98f3";
-pub(crate) const MEDIA_ICE_STATE: &str = "_63694c615e0d5c510e240c9b";
-pub(crate) const MEDIA_UNAVAILABLE: &str = "_24b26749421ff5e3e6ffd804";
-pub(crate) const MEDIA_CANDIDATE: &str = "_7d6b3da4f483c168616f8f56";
-pub(crate) const MEDIA_CANDIDATE_TIME: &str = "_578290674f4a6031a6189b49";
-pub(crate) const MEDIA_DATA_CHANNEL: &str = "_f0d7cd96976744335f7d91ca";
-pub(crate) const MEDIA_REUSED: &str = "_6f3afe959b29e6db0b549259";
-pub(crate) const MEDIA_PRIOR_COUNT: &str = "_018f902c8dd9552d82955bdb";
-pub(crate) const MEDIA_FIRST_CANDIDATE: &str = "_87ad3ada0852c302a6a94cbc";
-pub(crate) const MEDIA_ELAPSED: &str = "_4dcd94c2c0107c9446b6ae21";
-pub(crate) const MEDIA_CHANNEL_ERROR: &str = "_6e5568dafe0dbdd33628a01f";
-pub(crate) const MEDIA_SEED_OFFER_ERROR: &str = "_a2ecd17598bc81c72a95a195";
-pub(crate) const MEDIA_SEED_GATHER_ERROR: &str = "_5bb11f317c0f812b676eee66";
+pub(crate) const MEDIA_STATE: &str = "_49f588eb95a4ca3c92cabfc6";
+pub(crate) const MEDIA_CODECS: &str = "_1de4968fe934b37ee7d02f76";
+pub(crate) const MEDIA_CANDIDATES: &str = "_f7f8f4a0aa176e77161f11a7";
+pub(crate) const MEDIA_SDP: &str = "_8dd3994d1444c58a30727c69";
+pub(crate) const MEDIA_SUPPORT: &str = "_2ed14245f67222a1e0526481";
+pub(crate) const MEDIA_ICE_STATE: &str = "_f0c847d798596628c796ee1f";
+pub(crate) const MEDIA_UNAVAILABLE: &str = "_4db15326ecbacc38e487c442";
+pub(crate) const MEDIA_CANDIDATE: &str = "_65198d5862eb36f5c3c9f105";
+pub(crate) const MEDIA_CANDIDATE_TIME: &str = "_b3e6822f72d4831605ae12d1";
+pub(crate) const MEDIA_DATA_CHANNEL: &str = "_920f594848ea72d01a769139";
+pub(crate) const MEDIA_REUSED: &str = "_3e51c5954e9b12ac2529f444";
+pub(crate) const MEDIA_PRIOR_COUNT: &str = "_097b7e9990b7dab94f628937";
+pub(crate) const MEDIA_FIRST_CANDIDATE: &str = "_83b22e40aa56ce081465729b";
+pub(crate) const MEDIA_ELAPSED: &str = "_8460cc51fb1612e99fedec01";
+pub(crate) const MEDIA_CHANNEL_ERROR: &str = "_de0b67380adafecc5b20d680";
+pub(crate) const MEDIA_SEED_OFFER_ERROR: &str = "_13a6e9ca49da1d1fafedb726";
+pub(crate) const MEDIA_SEED_GATHER_ERROR: &str = "_1255193c21e65087611dc313";
 
 /// Recognition recovers the network information probe's output names from the probe itself.
 #[cfg(test)]
 pub(crate) const NETWORK_INFORMATION_OUTPUTS: [&str; 6] = [
-    "_4f27fb735a39da128120d395",
-    "_a258664493ef75f9c2d284ef",
-    "_f5b39bc0aaaf274d0477c6df",
-    "_dc8b1affb74c25d4c1f7aad0",
-    "_123ff0f71b12238c97f8e0e5",
-    "_7e8f0d57ea5b858401407b9d",
+    "_db1723dd07f85422712a31c4",
+    "_d42e56c223afd534dc59bb51",
+    "_0e841444ebd06e0576b43133",
+    "_e68d4cfe10fb94c36659686e",
+    "_c9274c8af78671e1fa3130c1",
+    "_1cd33935b788418e7f73357f",
 ];
 
-pub(crate) const PRIVATE_TOKEN_ELAPSED: &str = "_cc3997052f5799dbec3e05bb";
-pub(crate) const PRIVATE_TOKEN_ERROR: &str = "_913735744cbcf780470d071f";
-pub(crate) const PRIVATE_TOKEN_TOKEN: &str = "_ad232f79ef2e3b6724409f00";
-pub(crate) const PRIVATE_TOKEN_TIMESTAMP: &str = "_c314d694b0da0896a52eec21";
+pub(crate) const PRIVATE_TOKEN_ELAPSED: &str = "_7d43ac7a04646a6b1d827d37";
+pub(crate) const PRIVATE_TOKEN_ERROR: &str = "_1b6dbacfa6f77c9d5f6e9f1b";
+pub(crate) const PRIVATE_TOKEN_TOKEN: &str = "_7d6c5a045712a48304116454";
+pub(crate) const PRIVATE_TOKEN_TIMESTAMP: &str = "_12dcffb629d53b9066a28d0f";
 /// The error the probe reports when its worker reaches its deadline.
-pub(crate) const PRIVATE_TOKEN_TIMEOUT_ERROR: &str = "_1a94dc09d152de25e933fd5a";
+pub(crate) const PRIVATE_TOKEN_TIMEOUT_ERROR: &str = "_814261208300830ea2f2306c";
 /// The flag every reply of the probe's worker sets.
-pub(crate) const PRIVATE_TOKEN_WORKER_REPLIED: &str = "_081d948d0838dc8828e2c3a0";
+pub(crate) const PRIVATE_TOKEN_WORKER_REPLIED: &str = "_4f6406d2e3952622079ae992";
 /// The reply field holding the worker fetch error.
-pub(crate) const PRIVATE_TOKEN_WORKER_ERROR: &str = "_a3f9b82a86209247b4136da9";
+pub(crate) const PRIVATE_TOKEN_WORKER_ERROR: &str = "_20a027ac54e2d2c6e0ca0516";
 
-pub(crate) const WORKER_FETCH_STATUS: &str = "_ba63959c061bf3460ff57146";
-pub(crate) const WORKER_FETCH_TOKEN: &str = "_cd47cccd8e992e60f4ff2c1c";
+pub(crate) const WORKER_FETCH_STATUS: &str = "_95db1aa2fcfd42e558cbdf23";
+pub(crate) const WORKER_FETCH_TOKEN: &str = "_e4cc23f4279b18a142938fba";
 
-pub(crate) const WORKER_NAVIGATOR_INDICATOR: &str = "_e2bc908117235e5ee3901054";
-pub(crate) const WORKER_NAVIGATOR_RESULT: &str = "_db5bbc9099918915f3bed585";
+pub(crate) const WORKER_NAVIGATOR_INDICATOR: &str = "_7b5750c8dd22692d10425551";
+pub(crate) const WORKER_NAVIGATOR_RESULT: &str = "_bdad5e67613cfc9abd714055";
 
 #[cfg(test)]
 mod tests {
@@ -153,6 +157,8 @@ mod tests {
             (Kind::DateParsingOffsets, DATES_TODAY),
             (Kind::DateParsingOffsets, DATES_OFFSET),
             (Kind::DateParsingOffsets, DATES_ZONE),
+            (Kind::DateParsingOffsets, DATES_LAST_MODIFIED),
+            (Kind::DateParsingOffsets, DATES_NOW),
             (Kind::DomMutation, DOM_MUTATION_RESULT),
             (Kind::Environment, ENVIRONMENT_REFERRER),
             (Kind::Stylesheets, STYLESHEETS_TEXT),
