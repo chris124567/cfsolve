@@ -10,7 +10,7 @@ fetch or the HTML of the page.
 
 ## Sponsor
 
-![SwiftProxy](sponsor.png)
+[![SwiftProxy](sponsor.png)](https://www.swiftproxy.net/?ref=cfsolve)
 
 [Swiftproxy](https://www.swiftproxy.net/?ref=cfsolve) offers 90M+ clean residential IPs across 220+ locations worldwide, with rotating and static residential proxies for cross-region web access, network testing, and location-specific tasks. Supports HTTP(S), SOCKS5, and flexible geo-targeting. Free testing available, with 10% off using code PROXY90.
 
