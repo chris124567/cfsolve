@@ -8,14 +8,15 @@ pub(crate) const MAXIMUM_LENGTH: usize = 1 << 16;
 /// Converts `number` to an opcode, register index, or dispatch key.
 #[must_use]
 pub(crate) fn byte(number: f64) -> Option<u8> {
-    (number.fract() == 0.0 && (0.0..=255.0).contains(&number)).then_some(number as u8)
+    let result = number as u8;
+    (f64::from(result) == number).then_some(result)
 }
 
 /// Converts `number` to a program position or cell index.
 #[must_use]
 pub(crate) fn position(number: f64) -> Option<u32> {
-    (number.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&number))
-        .then_some(number as u32)
+    let result = number as u32;
+    (f64::from(result) == number).then_some(result)
 }
 
 /// Converts `number` to an index into a program, array, or string.

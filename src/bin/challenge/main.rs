@@ -9,10 +9,14 @@ use std::{env, fs};
 
 use anyhow::{Context, Result};
 use cfsolve::{Browser, Options, Outcome};
+use mimalloc::MiMalloc;
 use tokio::runtime::Builder;
 
 use crate::cli::Entry;
 use crate::io::Artifacts;
+
+#[global_allocator]
+static ALLOCATOR: MiMalloc = MiMalloc;
 
 fn main() -> Result<()> {
     let Some(arguments) = cli::parse(env::args_os().skip(1))? else {

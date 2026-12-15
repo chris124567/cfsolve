@@ -16,6 +16,10 @@ use anyhow::{Result, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use cfsolve::script::Source;
+use mimalloc::MiMalloc;
+
+#[global_allocator]
+static ALLOCATOR: MiMalloc = MiMalloc;
 
 const USAGE: &str = "usage: solver_profile <session directory> [deobfuscate|analyze|orchestrator]";
 

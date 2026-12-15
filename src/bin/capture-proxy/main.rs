@@ -23,7 +23,11 @@ use std::env;
 use anyhow::Result;
 use cfsolve::capture::{CHALLENGE_HOST, CaptureProxy, Config, UpstreamProxy};
 use cfsolve::fingerprint::Transport;
+use mimalloc::MiMalloc;
 use tokio::runtime::Builder;
+
+#[global_allocator]
+static ALLOCATOR: MiMalloc = MiMalloc;
 
 fn main() -> Result<()> {
     let Some(arguments) = cli::parse(env::args_os().skip(1))? else {

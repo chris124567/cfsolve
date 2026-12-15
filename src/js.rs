@@ -7,7 +7,8 @@ mod objects;
 mod value;
 
 pub(crate) use numeric::{
-    bit_and, bit_not, bit_or, bit_xor, int32, shl, shr, string_number, uint32, ushr,
+    arithmetic, bit_and, bit_not, bit_or, bit_xor, compare, int32, is_integer_operator, shl, shr,
+    string_number, uint32, ushr,
 };
 pub use objects::{Options, Payload, Window};
 pub(crate) use value::{

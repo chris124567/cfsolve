@@ -27,6 +27,7 @@ mod run;
 mod semantics;
 mod setup;
 mod string_decoder;
+mod trace;
 
 pub(crate) use builtin::Builtin;
 pub(crate) use explore::{Branching, Invocation, MAXIMUM_PATHS, Way, decode, explore};
@@ -37,3 +38,4 @@ pub(crate) use plan::{Plans, Routine};
 pub(crate) use run::{Decrypted, Run, Spare};
 pub(crate) use setup::setup;
 pub(crate) use string_decoder::StringDecoder;
+pub(crate) use trace::Traces;

@@ -13,17 +13,17 @@ use crate::vm::value::Value;
 /// An expression of numeric literals, named inputs, indexed inputs, and arithmetic or bitwise
 /// operators.
 #[derive(Clone)]
-pub(super) enum Formula {
+pub(super) enum Formula<K = String> {
     Number(f64),
-    Input(String),
+    Input(K),
     Index {
-        input: String,
-        index: Box<Formula>,
+        input: K,
+        index: Box<Formula<K>>,
     },
     Binary {
         operator: BinaryOperator,
-        left: Box<Formula>,
-        right: Box<Formula>,
+        left: Box<Formula<K>>,
+        right: Box<Formula<K>>,
     },
 }
 
@@ -55,20 +55,7 @@ impl Formula {
                     index: Box::new(compile(&member.expression)?),
                 }
             }
-            Expression::BinaryExpression(binary)
-                if matches!(
-                    binary.operator,
-                    BinaryOperator::BitwiseAnd
-                        | BinaryOperator::BitwiseOR
-                        | BinaryOperator::BitwiseXOR
-                        | BinaryOperator::Addition
-                        | BinaryOperator::Subtraction
-                        | BinaryOperator::Multiplication
-                        | BinaryOperator::ShiftLeft
-                        | BinaryOperator::ShiftRight
-                        | BinaryOperator::ShiftRightZeroFill
-                ) =>
-            {
+            Expression::BinaryExpression(binary) if js::is_integer_operator(binary.operator) => {
                 Self::Binary {
                     operator: binary.operator,
                     left: Box::new(compile(&binary.left)?),
@@ -79,22 +66,40 @@ impl Formula {
         })
     }
 
-    /// Evaluates the formula as the script would, given every input's value by name. Returns
-    /// `None` where the script would see a non-number, such as an index out of range.
-    pub(super) fn evaluate(&self, inputs: &[(&str, Input<'_, '_>)]) -> Option<f64> {
-        let input = |name: &str| {
-            let (_, input) = inputs.iter().find(|(found, _)| *found == name)?;
-            Some(input)
-        };
+    /// Resolve names once, before evaluating a formula for each byte.
+    pub(super) fn bind(self, inputs: &[&str]) -> Option<Formula<usize>> {
+        let slot = |name: &str| inputs.iter().position(|&input| input == name);
+        Some(match self {
+            Self::Number(n) => Formula::Number(n),
+            Self::Input(name) => Formula::Input(slot(&name)?),
+            Self::Index { input, index } => Formula::Index {
+                input: slot(&input)?,
+                index: Box::new(index.bind(inputs)?),
+            },
+            Self::Binary {
+                operator,
+                left,
+                right,
+            } => Formula::Binary {
+                operator,
+                left: Box::new(left.bind(inputs)?),
+                right: Box::new(right.bind(inputs)?),
+            },
+        })
+    }
+}
+
+impl Formula<usize> {
+    pub(super) fn evaluate(&self, inputs: &[Input<'_, '_>]) -> Option<f64> {
         Some(match self {
             Self::Number(number) => *number,
-            Self::Input(name) => match input(name)? {
+            Self::Input(name) => match inputs.get(*name)? {
                 Input::Number(number) => *number,
                 Input::Array(_) | Input::Bytes(_) => return None,
             },
             Self::Index { input: name, index } => {
                 let index = convert::index(index.evaluate(inputs)?)?;
-                match input(name)? {
+                match inputs.get(*name)? {
                     Input::Array(elements) => match elements.get(index)? {
                         Value::Number(number) => *number,
                         _ => return None,
@@ -107,25 +112,7 @@ impl Formula {
                 operator,
                 left,
                 right,
-            } => {
-                // Operands are numbers, so each operator is its numeric case.
-                let (left, right) = (left.evaluate(inputs)?, right.evaluate(inputs)?);
-                let shift = || js::int32(right) as u32 & 31;
-                match operator {
-                    BinaryOperator::BitwiseAnd => f64::from(js::int32(left) & js::int32(right)),
-                    BinaryOperator::BitwiseOR => f64::from(js::int32(left) | js::int32(right)),
-                    BinaryOperator::BitwiseXOR => f64::from(js::int32(left) ^ js::int32(right)),
-                    BinaryOperator::Addition => left + right,
-                    BinaryOperator::Subtraction => left - right,
-                    BinaryOperator::Multiplication => left * right,
-                    BinaryOperator::ShiftLeft => f64::from(js::int32(left).wrapping_shl(shift())),
-                    BinaryOperator::ShiftRight => f64::from(js::int32(left) >> shift()),
-                    BinaryOperator::ShiftRightZeroFill => {
-                        f64::from(js::int32(left) as u32 >> shift())
-                    }
-                    _ => unreachable!("compile admits only these operators"),
-                }
-            }
+            } => js::arithmetic(*operator, left.evaluate(inputs)?, right.evaluate(inputs)?)?,
         })
     }
 }

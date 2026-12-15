@@ -35,6 +35,9 @@ trait Copier<'ast>: Sized {
     fn captured(&mut self, scope: &Scope<'ast>) -> Option<Scope<'ast>>;
 
     fn copy(&mut self, value: &Value<'ast>) -> Value<'ast> {
+        if value.is_immutable() {
+            return value.clone();
+        }
         if let Some(frozen) = self.frozen()
             && let Some(address) = frozen::address(value)
             && frozen.contains(address)
@@ -246,7 +249,9 @@ impl<'frozen, 'ast> Fork<'frozen, 'ast> {
     ) -> HashMap<K, Value<'ast>> {
         let mut copied = map.clone();
         for value in copied.values_mut() {
-            *value = self.copy(value);
+            if !value.is_immutable() {
+                *value = self.copy(value);
+            }
         }
         copied
     }

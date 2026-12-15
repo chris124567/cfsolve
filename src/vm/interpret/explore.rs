@@ -151,7 +151,11 @@ pub(crate) fn explore<'ast>(invocation: &Invocation<'_, 'ast>) -> Option<Ways<'a
             decisions.truncate(run.branches.decided);
             let thawed = run.thawed;
             let scopes = run.scopes();
-            let fields = mem::take(&mut run.fields);
+            let fields = if invocation.known.is_empty() {
+                HashMap::default()
+            } else {
+                mem::take(&mut run.fields)
+            };
             let way = run.finish(outcome);
             // Clear captured scopes to break cycles between functions and the scopes holding
             // them.

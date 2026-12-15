@@ -146,7 +146,7 @@ pub(crate) struct StringDecoder<'ast> {
     code: Binding<'ast>,
     block: f64,
     /// A program byte's value, from `bytes`, `offset`, `position`, `record` and `mixed`.
-    read: Formula,
+    read: Formula<usize>,
     stream: f64,
 }
 
@@ -247,7 +247,9 @@ impl<'ast> StringDecoder<'ast> {
             repeat,
             code,
             block: captures.constant("$c_block")?,
-            read: captures.formula("$e_read")?,
+            read: captures
+                .formula("$e_read")?
+                .bind(&["bytes", "offset", "position", "record", "mixed"])?,
             stream: stream_captures.constant("$c_stream")?,
         })
     }
@@ -282,11 +284,11 @@ impl<'ast> StringDecoder<'ast> {
         let read = |position: f64| -> Option<i32> {
             let mixed = js::int32(seed + 2_654_435_769.0 * position);
             let value = self.read.evaluate(&[
-                ("bytes", Input::Bytes(program)),
-                ("offset", Input::Number(offset)),
-                ("position", Input::Number(position)),
-                ("record", Input::Array(&record)),
-                ("mixed", Input::Number(f64::from(mixed))),
+                Input::Bytes(program),
+                Input::Number(offset),
+                Input::Number(position),
+                Input::Array(&record),
+                Input::Number(f64::from(mixed)),
             ])?;
             (value.fract() == 0.0 && (0.0..=255.0).contains(&value)).then_some(value as i32)
         };

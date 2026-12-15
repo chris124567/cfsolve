@@ -1273,15 +1273,7 @@ impl<'a> Matcher<'_, 'a, '_> {
         if ordered {
             return true;
         }
-        let commutes = matches!(
-            operator,
-            BinaryOperator::Multiplication
-                | BinaryOperator::StrictEquality
-                | BinaryOperator::StrictInequality
-                | BinaryOperator::Equality
-                | BinaryOperator::Inequality
-        );
-        commutes
+        (operator == BinaryOperator::Multiplication || operator.is_equality())
             && attempt(state, |attempt| {
                 self.expression(&template.left, &actual.right, attempt)
                     && self.expression(&template.right, &actual.left, attempt)

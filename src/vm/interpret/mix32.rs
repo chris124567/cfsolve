@@ -151,7 +151,7 @@ impl Evaluator<'_> {
                     let right = self.term(&assignment.right)?;
                     let value = match assignment.operator.to_binary_operator() {
                         None if assignment.operator == AssignmentOperator::Assign => right,
-                        Some(operator) if supported(operator) => {
+                        Some(operator) if js::is_integer_operator(operator) => {
                             let old = self.values.get(&symbol)?.clone();
                             Rc::new(Term::Binary(operator, old, right))
                         }
@@ -175,7 +175,7 @@ impl Evaluator<'_> {
                 // A local read before it is assigned holds `undefined`.
                 self.values.get(&symbol).cloned()
             }
-            Expression::BinaryExpression(binary) if supported(binary.operator) => {
+            Expression::BinaryExpression(binary) if js::is_integer_operator(binary.operator) => {
                 Some(Rc::new(Term::Binary(
                     binary.operator,
                     self.term(&binary.left)?,
@@ -185,22 +185,6 @@ impl Evaluator<'_> {
             _ => None,
         }
     }
-}
-
-/// Operators whose results on numbers are numbers.
-fn supported(operator: BinaryOperator) -> bool {
-    matches!(
-        operator,
-        BinaryOperator::BitwiseXOR
-            | BinaryOperator::BitwiseOR
-            | BinaryOperator::BitwiseAnd
-            | BinaryOperator::ShiftLeft
-            | BinaryOperator::ShiftRight
-            | BinaryOperator::ShiftRightZeroFill
-            | BinaryOperator::Addition
-            | BinaryOperator::Subtraction
-            | BinaryOperator::Multiplication
-    )
 }
 
 /// The operands of `operator`, in either order.

@@ -144,14 +144,10 @@ pub(super) fn binary_value<'a>(
     concrete_binary(operator, &left, &right).unwrap_or_else(|| {
         let (mut left, mut right) = (left.expr(), right.expr());
         // `undefined === r` and `r === undefined` are one condition.
-        let symmetric = matches!(
-            operator,
-            BinaryOperator::StrictEquality
-                | BinaryOperator::StrictInequality
-                | BinaryOperator::Equality
-                | BinaryOperator::Inequality
-        );
-        if symmetric && matches!(left, Term::Const(_)) && !matches!(right, Term::Const(_)) {
+        if operator.is_equality()
+            && matches!(left, Term::Const(_))
+            && !matches!(right, Term::Const(_))
+        {
             mem::swap(&mut left, &mut right);
         }
         Value::symbolic(Term::Binary(operator, Box::new(left), Box::new(right)))
@@ -198,10 +194,7 @@ fn concrete_binary<'a>(
                 Value::Number(a + b)
             }
         },
-        BinaryOperator::LessThan
-        | BinaryOperator::LessEqualThan
-        | BinaryOperator::GreaterThan
-        | BinaryOperator::GreaterEqualThan => {
+        operator if operator.is_compare() => {
             // Compare two strings by UTF-16 code units; otherwise compare numbers.
             let ordering = match (left, right) {
                 (Value::String(a), Value::String(b)) => Some(a.cmp(b)),

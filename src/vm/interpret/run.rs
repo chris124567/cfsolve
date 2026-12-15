@@ -105,6 +105,10 @@ pub(crate) enum RecordPart {
 pub(crate) struct Spare<'ast> {
     pub(super) locals: Vec<Vec<Option<Value<'ast>>>>,
     pub(super) arguments: Vec<Vec<Value<'ast>>>,
+    registers: HashMap<u8, Value<'ast>>,
+    frames: Vec<Frame<'ast>>,
+    globals: HashMap<Binding<'ast>, Value<'ast>>,
+    fields: HashMap<String, Value<'ast>>,
 }
 
 #[derive(Default)]
@@ -343,6 +347,10 @@ impl<'ast, 'session> Run<'ast, 'session> {
         run.constructed = Some(invocation.fields);
         run.decrypted = Some(invocation.decrypted);
         run.spare = invocation.session.spare.take();
+        run.registers = mem::take(&mut run.spare.registers);
+        run.frames = mem::take(&mut run.spare.frames);
+        run.globals = mem::take(&mut run.spare.globals);
+        run.fields = mem::take(&mut run.spare.fields);
         run.sharing = true;
         run
     }
@@ -382,7 +390,6 @@ impl<'ast, 'session> Run<'ast, 'session> {
 
     /// The path this run took, or why the handler rejected its operands.
     pub(super) fn finish(mut self, outcome: Evaluation<'ast, Value<'ast>>) -> Result<Path, String> {
-        self.session.spare.replace(mem::take(&mut self.spare));
         let exit = match outcome {
             Ok(_) => match self.position()? {
                 None => Exit::Return,
@@ -413,6 +420,15 @@ impl<'ast, 'session> Run<'ast, 'session> {
                 self.effects.push(Effect::Set(*register, value.expr()));
             }
         }
+        self.registers.clear();
+        self.globals.clear();
+        self.frames.clear();
+        self.fields.clear();
+        self.spare.registers = mem::take(&mut self.registers);
+        self.spare.globals = mem::take(&mut self.globals);
+        self.spare.frames = mem::take(&mut self.frames);
+        self.spare.fields = mem::take(&mut self.fields);
+        self.session.spare.replace(mem::take(&mut self.spare));
         // The listing retains every path, so release unused vector capacity.
         let mut conditions = self.branches.conditions;
         conditions.shrink_to_fit();
@@ -533,13 +549,17 @@ impl<'ast, 'session> Run<'ast, 'session> {
         if let Some(value) = self.globals.get(&binding) {
             return Ok(value.clone());
         }
-        let name = self.session.script.name(binding);
+        let name = || self.session.script.name(binding);
         if let Some(reason) = self.unavailable.get(&binding) {
             return Err(Stop::unsupported(&format!(
-                "{name}, whose setup stopped: {reason}"
+                "{}, whose setup stopped: {reason}",
+                name()
             )));
         }
         if let Some(value) = self.session.bindings.get(&binding) {
+            if value.is_immutable() {
+                return Ok(value.clone());
+            }
             let value = self.isolate(value);
             self.set_global(binding, value.clone());
             return Ok(value);
@@ -550,14 +570,14 @@ impl<'ast, 'session> Run<'ast, 'session> {
             let mut values = self.session.function_values.borrow_mut();
             let value = values.entry(symbol).or_insert_with(|| {
                 Value::function(Callable::Script {
-                    name: Some(name),
+                    name: Some(name()),
                     function,
                     scope: None,
                 })
             });
             return Ok(value.clone());
         }
-        Ok(match name {
+        Ok(match name() {
             "undefined" => Value::Undefined,
             "NaN" => Value::Number(f64::NAN),
             "Infinity" => Value::Number(f64::INFINITY),

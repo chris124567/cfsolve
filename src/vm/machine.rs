@@ -67,6 +67,7 @@ pub(super) struct Loaded<'program, 'definition> {
     program: &'program [u8],
     pub(super) fields: HashMap<String, Value<'definition>>,
     decrypted: Rc<Decrypted<'definition>>,
+    traces: Rc<interpret::Traces<'definition>>,
 }
 
 impl<'definition> Machine<'definition> {
@@ -89,6 +90,7 @@ impl<'definition> Machine<'definition> {
             program,
             fields: self.session.constructed(program),
             decrypted: Rc::default(),
+            traces: Rc::default(),
         }
     }
 
@@ -99,7 +101,7 @@ impl<'definition> Machine<'definition> {
     }
 
     pub fn instruction(&self, program: &[u8], pc: u32, key: u8) -> Result<Instruction, Failure> {
-        self.decode(&self.load(program), pc, key, &[])
+        self.decode(&self.load(program), pc, key)
     }
 
     pub(super) fn decode(
@@ -107,12 +109,28 @@ impl<'definition> Machine<'definition> {
         loaded: &Loaded<'_, 'definition>,
         pc: u32,
         key: u8,
-        known: &[(u8, Value<'definition>)],
     ) -> Result<Instruction, Failure> {
-        let (opcode, ways) = self.ways(loaded, pc, key, known)?;
-        // The listing retains these paths, so release unused vector capacity.
-        let mut paths: Vec<_> = ways.into_iter().map(|way| way.path).collect();
-        paths.shrink_to_fit();
+        let (opcode, invocation) = self.invocation(loaded, pc, key, &[])?;
+        let paths = if let Some(paths) = loaded.traces.paths(&invocation, opcode) {
+            paths
+        } else {
+            let fail = |cause| Failure { pc, key, cause };
+            let ways = interpret::explore(&invocation).ok_or_else(|| {
+                fail(Cause::TooManyPaths {
+                    opcode,
+                    limit: MAXIMUM_PATHS,
+                })
+            })?;
+            if ways.taken.is_empty() {
+                return Err(fail(Cause::Faults {
+                    opcode,
+                    reasons: ways.faults,
+                }));
+            }
+            let mut paths: Vec<_> = ways.taken.into_iter().map(|way| way.path).collect();
+            paths.shrink_to_fit();
+            paths
+        };
         Ok(Instruction {
             pc,
             key,
@@ -121,15 +139,28 @@ impl<'definition> Machine<'definition> {
         })
     }
 
-    /// Returns the opcode at `pc` and each feasible handler path with its resulting instance
-    /// fields.
-    pub(super) fn ways(
+    /// Probes need the handler's final fields, which traces omit.
+    pub(super) fn probe(
         &self,
         loaded: &Loaded<'_, 'definition>,
         pc: u32,
         key: u8,
-        known: &[(u8, Value<'definition>)],
-    ) -> Result<(u8, Vec<Way<'definition>>), Failure> {
+        register: u8,
+        candidate: &str,
+    ) -> Option<Vec<Way<'definition>>> {
+        let known = [(register, Value::string(candidate))];
+        let (_, invocation) = self.invocation(loaded, pc, key, &known).ok()?;
+        let ways = interpret::explore(&invocation)?.taken;
+        (!ways.is_empty()).then_some(ways)
+    }
+
+    fn invocation<'a>(
+        &'a self,
+        loaded: &'a Loaded<'_, 'definition>,
+        pc: u32,
+        key: u8,
+        known: &'a [(u8, Value<'definition>)],
+    ) -> Result<(u8, Invocation<'a, 'definition>), Failure> {
         let fail = |cause| Failure { pc, key, cause };
         if pc as usize >= loaded.program.len() {
             return Err(fail(Cause::PastEnd));
@@ -162,20 +193,6 @@ impl<'definition> Machine<'definition> {
             handler,
             known,
         };
-        let ways = interpret::explore(&invocation).ok_or_else(|| {
-            fail(Cause::TooManyPaths {
-                opcode,
-                limit: MAXIMUM_PATHS,
-            })
-        })?;
-        // Paths where the handler throws reject these operands. If every path throws, the bytes
-        // do not form an instruction.
-        if ways.taken.is_empty() {
-            return Err(fail(Cause::Faults {
-                opcode,
-                reasons: ways.faults,
-            }));
-        }
-        Ok((opcode, ways.taken))
+        Ok((opcode, invocation))
     }
 }

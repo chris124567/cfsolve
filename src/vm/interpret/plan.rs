@@ -111,6 +111,7 @@ pub(super) struct FunctionPlan<'ast> {
     pub(super) locals: usize,
     /// The body, compiled into closures.
     pub(super) code: Vec<Code<'ast>>,
+    pub(super) body: Vec<Statement<'ast>>,
 }
 
 impl<'ast> FunctionPlan<'ast> {
@@ -149,6 +150,7 @@ impl<'ast> FunctionPlan<'ast> {
             arguments: compiler.locals.get(&Binding::Global("arguments")).copied(),
             locals: compiler.locals.len(),
             code: compile::statements(&body),
+            body,
         })
     }
 }

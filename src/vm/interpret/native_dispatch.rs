@@ -65,7 +65,7 @@ pub(crate) struct NativeDispatch<'ast> {
     offset: f64,
     factor: f64,
     /// The next key, from `key` and `position`, the opcode.
-    next: Formula,
+    next: Formula<usize>,
     /// Whether the decoder adds the opcode to `key` before computing the next key.
     accumulates: bool,
 }
@@ -178,7 +178,7 @@ impl<'ast> NativeDispatch<'ast> {
             cache,
             offset: captures.constant("$c_offset")?,
             factor: unmask_captures.constant("$c_factor")?,
-            next: captures.formula("$e_next")?,
+            next: captures.formula("$e_next")?.bind(&["key", "position"])?,
             accumulates,
         })
     }
@@ -224,10 +224,9 @@ impl<'ast> NativeDispatch<'ast> {
         } else {
             f64::from(key)
         };
-        let next = self.next.evaluate(&[
-            ("key", Input::Number(key)),
-            ("position", Input::Number(f64::from(opcode))),
-        ])?;
+        let next = self
+            .next
+            .evaluate(&[Input::Number(key), Input::Number(f64::from(opcode))])?;
         // The key setter stores signed integers other than -0 as given, and decoding then needs
         // a byte.
         if next.fract() != 0.0 || !(0.0..=255.0).contains(&next) || next.is_sign_negative() {

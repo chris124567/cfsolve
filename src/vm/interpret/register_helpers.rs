@@ -527,7 +527,7 @@ pub(super) mod tests {
             function other(r,i) { if (-4 === r.J[i]) { return r.J[i]; } else { return read(r,i); } }\
             function sideways(r,i,v) { if (v) { closure(r,i,v); } else { write(r,v,i); } }\
             function returning(r,i,v) { write(r,i,v); return v; }";
-        let parsed = ParsedScript::parse("t", source).unwrap();
+        let parsed = ParsedScript::parse("t", source).expect("test helper must parse");
         let script = parsed.script();
         let session = Session::empty(script);
         let accessors = Accessors {
@@ -568,7 +568,7 @@ pub(super) mod tests {
     fn native_accessors_access_registers() {
         let source = "function read(r,i) { return r.H[i]; }\
             function write(r,i,v) { if (typeof v === 'number') r.H[i] = v; }";
-        let parsed = ParsedScript::parse("t", source).unwrap();
+        let parsed = ParsedScript::parse("t", source).expect("test helper must parse");
         let script = parsed.script();
         let mut session = Session::empty(script);
         session.accessors = Some(Accessors {

@@ -12,6 +12,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use cfsolve::script::Source;
 use cfsolve::vm::Position;
+use mimalloc::MiMalloc;
+
+#[global_allocator]
+static ALLOCATOR: MiMalloc = MiMalloc;
 
 fn main() -> Result<()> {
     let mut arguments = env::args().skip(1);

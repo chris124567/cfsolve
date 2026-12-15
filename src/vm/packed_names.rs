@@ -4,70 +4,64 @@
 //! `slice`, `+` and `*` on constant registers rewrites each unpacking call to the resulting
 //! string, so readers of the listing see an ordinary string load.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::convert::Infallible;
-use std::ops::ControlFlow;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use oxc::syntax::operator::BinaryOperator;
 
 use super::output::{Constant, Effect, Listing, Path, Term};
-use super::{dataflow, disassemble};
+use super::{HashMap, HashSet, dataflow};
 
 /// Constant registers on entry to an instruction, shared as the dataflow copies them per path.
-type Registers = BTreeMap<u8, Rc<Constant>>;
+type Registers = dataflow::Registers<Rc<Constant>>;
 
 /// Constants held by temporaries.
 type Temporaries = HashMap<usize, Rc<Constant>>;
 
-pub(super) fn fold(listing: &mut Listing) {
-    // Unrecorded entries, such as functions and hidden targets, start with nothing known.
-    let functions = listing.functions.iter().map(|function| function.pc);
-    let hidden = listing.hidden.iter().map(|hidden| hidden.target.pc);
-    let incoming = forward(listing, functions.chain(hidden));
-    // A catch path must not erase facts already recovered on the normal path.
-    // Fold its exclusive instructions separately with unknown entry registers.
-    let exceptional = forward(listing, disassemble::exception_entries(listing));
-    for (pc, instruction) in &mut listing.instructions {
-        let Some(entry) = incoming.get(pc).or_else(|| exceptional.get(pc)) else {
-            continue;
-        };
-        for path in &mut instruction.paths {
-            rewrite(path, entry.clone());
-        }
-    }
+#[cfg(test)]
+fn fold(listing: &mut Listing) {
+    let entries = super::disassemble::exception_entries(listing);
+    fold_with_entries(listing, &entries);
 }
 
-/// The constant registers on entry to each instruction reachable from `entries`.
-fn forward(listing: &Listing, entries: impl IntoIterator<Item = u32>) -> BTreeMap<u32, Registers> {
-    let entries = entries.into_iter().map(|pc| (pc, Registers::new()));
-    let ControlFlow::Continue(incoming) = dataflow::forward(listing, entries, |_, path, known| {
-        let mut temporaries = Temporaries::new();
-        for effect in &path.effects {
-            step(effect, known, &mut temporaries);
-        }
-        ControlFlow::<Infallible, bool>::Continue(true)
-    });
-    incoming
+pub(super) fn fold_with_entries(listing: &mut Listing, exceptions: &BTreeSet<u32>) {
+    dataflow::rewrite(
+        listing,
+        exceptions,
+        is_string_method,
+        |path, known| {
+            let mut temporaries = Temporaries::default();
+            for effect in &path.effects {
+                step(effect, known, &mut temporaries);
+            }
+        },
+        rewrite,
+    );
+}
+
+fn is_string_method(effect: &Effect) -> bool {
+    let (Effect::Let(_, term) | Effect::Set(_, term)) = effect else {
+        return false;
+    };
+    matches!(term, Term::Call { callee, this: None, .. }
+        if matches!(&**callee, Term::Get(_, key) if matches!(key.string(), Some("slice" | "charCodeAt"))))
 }
 
 /// Rewrites folded string-method results in `path` to constants.
 fn rewrite(path: &mut Path, mut known: Registers) {
-    let mut temporaries = Temporaries::new();
+    let mut temporaries = Temporaries::default();
     // Temporaries holding a folded call.
-    let mut folded_temporaries = HashSet::new();
+    let mut folded_temporaries = HashSet::default();
     for effect in &mut path.effects {
+        step(effect, &mut known, &mut temporaries);
         let folded = match &*effect {
-            // Only `charCodeAt` and `slice` calls fold.
-            Effect::Let(_, term @ Term::Call { .. }) | Effect::Set(_, term @ Term::Call { .. }) => {
-                value(term, &known, &temporaries)
-            }
-            Effect::Set(_, Term::Temp(temporary)) if folded_temporaries.contains(temporary) => {
-                temporaries.get(temporary).cloned()
+            Effect::Let(id, Term::Call { .. }) => temporaries.get(id),
+            Effect::Set(register, Term::Call { .. }) => known.get(*register),
+            Effect::Set(register, Term::Temp(id)) if folded_temporaries.contains(id) => {
+                known.get(*register)
             }
             _ => None,
         };
-        step(effect, &mut known, &mut temporaries);
         if let Effect::Let(temporary, _) = effect {
             if folded.is_some() {
                 folded_temporaries.insert(*temporary);
@@ -76,7 +70,7 @@ fn rewrite(path: &mut Path, mut known: Registers) {
             }
         }
         if let (Some(constant), Effect::Let(_, term) | Effect::Set(_, term)) = (folded, effect) {
-            *term = Term::Const(Rc::unwrap_or_clone(constant));
+            *term = Term::Const((**constant).clone());
         }
     }
 }
@@ -85,16 +79,16 @@ fn rewrite(path: &mut Path, mut known: Registers) {
 /// caller's registers alone.
 fn step(effect: &Effect, known: &mut Registers, temporaries: &mut Temporaries) {
     match effect {
-        Effect::Let(temporary, term) => match value(term, known, temporaries) {
-            Some(constant) => temporaries.insert(*temporary, constant),
-            None => temporaries.remove(temporary),
-        },
-        Effect::Set(register, term) => match value(term, known, temporaries) {
-            Some(constant) => known.insert(*register, constant),
-            None => known.remove(register),
-        },
-        _ => None,
-    };
+        Effect::Let(temporary, term) => {
+            if let Some(constant) = value(term, known, temporaries) {
+                temporaries.insert(*temporary, constant);
+            } else {
+                temporaries.remove(temporary);
+            }
+        }
+        Effect::Set(register, term) => known.assign(*register, value(term, known, temporaries)),
+        _ => {}
+    }
 }
 
 /// The string or number `term` evaluates to, if constant.
@@ -109,7 +103,7 @@ fn value(term: &Term, known: &Registers, temporaries: &Temporaries) -> Option<Rc
         Term::Const(constant @ (Constant::String(_) | Constant::Number(_))) => {
             Some(Rc::new(constant.clone()))
         }
-        Term::Reg(register) => known.get(register).cloned(),
+        Term::Reg(register) => known.get(*register).cloned(),
         Term::Temp(temporary) => temporaries.get(temporary).cloned(),
         Term::Binary(BinaryOperator::Addition, left, right) => {
             number_constant(number(left)? + number(right)?)
@@ -227,7 +221,7 @@ mod tests {
                 Effect::Set(1, Term::Temp(0)),
             ],
         ];
-        let count = u32::try_from(effects.len()).unwrap();
+        let count = u32::try_from(effects.len()).expect("test listing fits in u32");
         let mut listing = Listing {
             functions: vec![Position::new(0, 0)],
             ..Listing::default()

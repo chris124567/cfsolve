@@ -657,7 +657,7 @@ mod tests {
     use crate::js::ast::ParsedScript;
 
     fn entry_of(source: &str) -> Result<Position> {
-        let parsed = ParsedScript::parse("t", source).unwrap();
+        let parsed = ParsedScript::parse("t", source).expect("test script must parse");
         find(parsed.script()).map(|found| found.entry)
     }
 
@@ -674,7 +674,7 @@ mod tests {
         ] {
             let source = vm(runner);
             assert_eq!(
-                entry_of(&source).unwrap(),
+                entry_of(&source).expect("expected a VM entry"),
                 Position::new(0, 238),
                 "{source}"
             );
@@ -698,9 +698,9 @@ mod tests {
             "O.vlJM8 = function(p) { return run(new M(p), 0, 238, []); }; \
              O.other = function(p) { return run(M(p), 0, 238, []); }; O.vlJM8('a'); vlJM8('b');",
         )
-        .unwrap();
+        .expect("test script must parse");
         let script = parsed.script();
-        let name = runner_name(script).unwrap();
+        let name = runner_name(script).expect("expected a runner");
         assert_eq!(name, "vlJM8");
         let calls: Vec<&CallExpression<'_>> = script
             .program

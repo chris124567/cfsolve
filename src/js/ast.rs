@@ -22,7 +22,7 @@ use oxc::semantic::{AstNodes, Scoping, SemanticBuilder, SymbolId};
 use oxc::span::{GetSpan, SourceType};
 use oxc::str::JSStr;
 use oxc::syntax::node::GetNodeId;
-use oxc::syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
+use oxc::syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc::syntax::scope::ScopeFlags;
 use self_cell::self_cell;
 
@@ -529,21 +529,7 @@ pub(crate) fn fold_number<'a>(
             }
         }
         Expression::BinaryExpression(binary) => {
-            let (left, right) = (fold(&binary.left)?, fold(&binary.right)?);
-            match binary.operator {
-                BinaryOperator::Addition => Some(left + right),
-                BinaryOperator::Subtraction => Some(left - right),
-                BinaryOperator::Multiplication => Some(left * right),
-                BinaryOperator::Division => Some(left / right),
-                BinaryOperator::Remainder => Some(left % right),
-                BinaryOperator::BitwiseAnd => Some(super::bit_and(left, right)),
-                BinaryOperator::BitwiseOR => Some(super::bit_or(left, right)),
-                BinaryOperator::BitwiseXOR => Some(super::bit_xor(left, right)),
-                BinaryOperator::ShiftLeft => Some(super::shl(left, right)),
-                BinaryOperator::ShiftRight => Some(super::shr(left, right)),
-                BinaryOperator::ShiftRightZeroFill => Some(super::ushr(left, right)),
-                _ => None,
-            }
+            super::arithmetic(binary.operator, fold(&binary.left)?, fold(&binary.right)?)
         }
         _ => leaf(expression),
     }
@@ -576,7 +562,8 @@ pub(crate) fn with_expression<T>(
     use oxc::ast::ast::Statement;
 
     // Parentheses make leading braces parse as an object literal.
-    let parsed = ParsedScript::parse("expression", &format!("({source})")).unwrap();
+    let parsed = ParsedScript::parse("expression", &format!("({source})"))
+        .expect("test expression must parse");
     let script = parsed.script();
     let [Statement::ExpressionStatement(statement)] = script.program.body.as_slice() else {
         panic!("{source} is not one expression");
@@ -594,8 +581,6 @@ impl fmt::Debug for ParsedScript {
 
 #[cfg(test)]
 mod tests {
-    use oxc::ast::ast::CallExpression;
-
     use super::*;
 
     /// Only a static key reads through a computed string literal.
@@ -618,20 +603,19 @@ mod tests {
 
     #[test]
     fn globals_are_unshadowed_references() {
-        let parsed =
-            ParsedScript::parse("t", "Date.now(); function f(Date) { Date.now(); }").unwrap();
+        let parsed = ParsedScript::parse("t", "Date.now(); function f(Date) { Date.now(); }")
+            .expect("test script must parse");
         let script = parsed.script();
         let mut found = Vec::new();
-        struct Calls<'s, 'a>(Script<'a>, &'s mut Vec<bool>);
-        impl<'a> Visit<'a> for Calls<'_, 'a> {
-            fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-                let Calls(script, found) = self;
-                let member = call.callee.as_member_expression().unwrap();
+        for node in script.nodes {
+            if let AstKind::CallExpression(call) = node.kind() {
+                let member = call
+                    .callee
+                    .as_member_expression()
+                    .expect("Date.now is a member call");
                 found.push(script.is_method_of(member, "Date", "now"));
-                walk::walk_call_expression(self, call);
             }
         }
-        Calls(script, &mut found).visit_program(script.program);
         assert_eq!(found, [true, false]);
     }
 }

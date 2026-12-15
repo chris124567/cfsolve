@@ -316,15 +316,10 @@ pub(super) fn binary_value<'a>(
     if let Some(operation) = semantics::numeric(operator) {
         return Value::Number(operation(a, b));
     }
-    Value::Bool(match operator {
-        BinaryOperator::Equality | BinaryOperator::StrictEquality => a == b,
-        BinaryOperator::Inequality | BinaryOperator::StrictInequality => a != b,
-        BinaryOperator::LessThan => a < b,
-        BinaryOperator::LessEqualThan => a <= b,
-        BinaryOperator::GreaterThan => a > b,
-        BinaryOperator::GreaterEqualThan => a >= b,
-        _ => return semantics::binary_value(operator, Value::Number(a), Value::Number(b)),
-    })
+    match crate::js::compare(operator, a, b) {
+        Some(result) => Value::Bool(result),
+        None => semantics::binary_value(operator, Value::Number(a), Value::Number(b)),
+    }
 }
 
 /// Applies `++` or `--` to `number` in place. Returns the expression's result: the new number

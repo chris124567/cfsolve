@@ -9,12 +9,9 @@
 //! handler shapes affect speed without changing results.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::convert::Infallible;
-use std::ops::ControlFlow;
 
 use anyhow::{Result, bail};
 use indexmap::IndexSet;
-use oxc::syntax::operator::BinaryOperator;
 use rustc_hash::FxBuildHasher;
 
 use super::interpret::Way;
@@ -52,7 +49,7 @@ impl Machine<'_> {
         let loaded = self.load(program);
         loop {
             while let Some(Position { pc, key }) = walk.queue.pop_front() {
-                match self.decode(&loaded, pc, key, &[]) {
+                match self.decode(&loaded, pc, key) {
                     Ok(instruction) => walk.add(self, &loaded, instruction)?,
                     Err(failure) => walk.listing.failures.push(failure),
                 }
@@ -68,9 +65,10 @@ impl Machine<'_> {
             (first.compare, &first.string).cmp(&(second.compare, &second.string))
         });
         listing.failures.sort_unstable_by_key(|failure| failure.pc);
-        fuse_method_calls(&mut listing);
-        packed_names::fold(&mut listing);
-        encoded_strings::fold(&mut listing);
+        let exceptions = walk.exceptions;
+        fuse_method_calls(&mut listing, &exceptions);
+        packed_names::fold_with_entries(&mut listing, &exceptions);
+        encoded_strings::fold_with_entries(&mut listing, &exceptions);
         profiling::report("VM");
         Ok(listing)
     }
@@ -79,6 +77,7 @@ impl Machine<'_> {
 #[derive(Default)]
 struct Walk {
     listing: Listing,
+    exceptions: BTreeSet<u32>,
     /// Reached program counters with their dispatch keys and the first instruction to reach each
     /// one, if any.
     visited: HashMap<u32, (u8, Option<u32>)>,
@@ -187,7 +186,12 @@ impl Walk {
                     }
                     next.push(entry);
                 }
-                Term::Array(frame) => next.extend(catch_frame(frame)),
+                Term::Array(frame) => {
+                    if let Some(target) = catch_frame(frame) {
+                        self.exceptions.insert(target.pc);
+                        next.push(target);
+                    }
+                }
                 Term::Const(Constant::String(text)) if is_state_name(text) => {
                     self.candidates.insert(text.clone());
                 }
@@ -219,8 +223,8 @@ impl Walk {
                 {
                     continue;
                 }
-                let known = [(register, Value::string(candidate))];
-                let Ok((_, ways)) = machine.ways(loaded, compare, probe.key, &known) else {
+                let Some(ways) = machine.probe(loaded, compare, probe.key, register, candidate)
+                else {
                     continue;
                 };
                 if let Some((shortcut, hashes)) = &mut shortcut
@@ -299,15 +303,9 @@ impl Shortcut {
         key: u8,
         register: u8,
     ) -> Option<Self> {
-        let run = |loaded: &Loaded<'_, 'a>, sample: &str| {
-            let known = [(register, Value::string(sample))];
-            machine
-                .ways(loaded, pc, key, &known)
-                .ok()
-                .map(|(_, ways)| ways)
-        };
         let fields = |sample| {
-            let [way] = <[Way<'a>; 1]>::try_from(run(loaded, sample)?).ok()?;
+            let [way] =
+                <[Way<'a>; 1]>::try_from(machine.probe(loaded, pc, key, register, sample)?).ok()?;
             Some(way.fields)
         };
         let (first, second) = (fields(SAMPLES[0])?, fields(SAMPLES[1])?);
@@ -327,7 +325,7 @@ impl Shortcut {
             (cache.clone(), Value::string(SAMPLES[0])),
             (field.clone(), Value::symbolic(Term::Field(field.clone()))),
         ]);
-        let ways = run(&preset, SAMPLES[0])?;
+        let ways = machine.probe(&preset, pc, key, register, SAMPLES[0])?;
         let mut compared = ways
             .iter()
             .flat_map(|way| &way.path.conditions)
@@ -354,14 +352,8 @@ impl Shortcut {
 fn compared(condition: &Term, field: &str) -> Option<f64> {
     let mut number = None;
     condition.visit(&mut |term| {
-        if let Term::Binary(
-            BinaryOperator::StrictEquality
-            | BinaryOperator::StrictInequality
-            | BinaryOperator::Equality
-            | BinaryOperator::Inequality,
-            left,
-            right,
-        ) = term
+        if let Term::Binary(operator, left, right) = term
+            && operator.is_equality()
             && let (Term::Field(name), Term::Const(Constant::Number(value)))
             | (Term::Const(Constant::Number(value)), Term::Field(name)) = (&**left, &**right)
             && name == field
@@ -394,6 +386,7 @@ pub fn catch_frame(elements: &[Term]) -> Option<Position> {
 }
 
 /// Exception continuations enter without the registers known on the normal path.
+#[cfg(test)]
 pub(super) fn exception_entries(listing: &Listing) -> BTreeSet<u32> {
     let mut entries = BTreeSet::new();
     for instruction in listing.instructions.values() {
@@ -413,65 +406,43 @@ pub(super) fn exception_entries(listing: &Listing) -> BTreeSet<u32> {
 /// Rewrites method calls to the form listing readers expect. Some builds call `object[key]`
 /// directly; others load the method into a register and later call that register with `object`
 /// as receiver.
-fn fuse_method_calls(listing: &mut Listing) {
-    // Unrecorded entries, such as functions and hidden targets, start with no known loads.
-    let functions = listing.functions.iter().map(|function| function.pc);
-    let hidden = listing.hidden.iter().map(|hidden| hidden.target.pc);
-    let incoming = incoming_loads(listing, functions.chain(hidden));
-    // Exception continuations also start with no known loads, without erasing the normal path's.
-    let exceptional = incoming_loads(listing, exception_entries(listing));
-    for (pc, instruction) in &mut listing.instructions {
-        let Some(entry) = incoming.get(pc).or_else(|| exceptional.get(pc)) else {
-            continue;
-        };
-        for path in &mut instruction.paths {
-            let mut loads = entry.clone();
+fn fuse_method_calls(listing: &mut Listing, exceptions: &BTreeSet<u32>) {
+    dataflow::rewrite(
+        listing,
+        exceptions,
+        is_method_call,
+        |path, loads| {
+            for effect in &path.effects {
+                update_loads(loads, effect);
+            }
+        },
+        |path, mut loads| {
             for effect in &mut path.effects {
                 if let Effect::Let(_, term) = effect {
                     fuse_call(term, &loads);
                 }
                 update_loads(&mut loads, effect);
             }
-        }
-    }
+        },
+    );
 }
 
-/// The loads known on entry to each instruction reachable from `entries`.
-fn incoming_loads(
-    listing: &Listing,
-    entries: impl IntoIterator<Item = u32>,
-) -> BTreeMap<u32, Loads> {
-    let entries = entries.into_iter().map(|pc| (pc, Loads::default()));
-    let ControlFlow::Continue(incoming) = dataflow::forward(listing, entries, |_, path, loads| {
-        for effect in &path.effects {
-            update_loads(loads, effect);
-        }
-        ControlFlow::<Infallible, bool>::Continue(true)
-    });
-    incoming
+fn is_method_call(effect: &Effect) -> bool {
+    let Effect::Let(
+        _,
+        Term::Call {
+            callee,
+            this: Some(receiver),
+            ..
+        },
+    ) = effect
+    else {
+        return false;
+    };
+    matches!((&**callee, &**receiver), (Term::Reg(_), Term::Reg(_)))
 }
 
-/// Tracks registers holding `object[key]` while the object and key registers remain unchanged.
-/// Saves facts at each instruction's entry. Uses a vector because these sets are small.
-#[derive(Clone, Default)]
-struct Loads(Vec<(u8, Load)>);
-
-impl Loads {
-    fn get(&self, register: u8) -> Option<&Load> {
-        self.0
-            .iter()
-            .find_map(|(loaded, load)| (*loaded == register).then_some(load))
-    }
-}
-
-impl dataflow::Facts for Loads {
-    fn meet(&mut self, other: &Self) -> bool {
-        let before = self.0.len();
-        self.0
-            .retain(|(register, load)| other.get(*register) == Some(load));
-        self.0.len() < before
-    }
-}
+type Loads = dataflow::Registers<Load>;
 
 /// `object[key]`, with `object` in a register.
 #[derive(Clone, PartialEq)]

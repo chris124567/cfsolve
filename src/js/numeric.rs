@@ -1,5 +1,50 @@
 //! JavaScript's `ToInt32`, `ToUint32`, bitwise operators, `Number`, and `parseInt` on `f64`.
 
+use oxc::syntax::operator::BinaryOperator;
+
+/// Operators accepted in integer formulas and 32-bit mixing functions.
+pub(crate) fn is_integer_operator(operator: BinaryOperator) -> bool {
+    use BinaryOperator::*;
+
+    operator.is_bitwise() || matches!(operator, Addition | Subtraction | Multiplication)
+}
+
+/// Evaluates a supported numeric operator, returning `None` for other operators.
+#[inline]
+pub(crate) fn arithmetic(operator: BinaryOperator, left: f64, right: f64) -> Option<f64> {
+    use BinaryOperator::*;
+
+    Some(match operator {
+        Addition => left + right,
+        Subtraction => left - right,
+        Multiplication => left * right,
+        BitwiseXOR => bit_xor(left, right),
+        BitwiseAnd => bit_and(left, right),
+        BitwiseOR => bit_or(left, right),
+        ShiftLeft => shl(left, right),
+        ShiftRight => shr(left, right),
+        ShiftRightZeroFill => ushr(left, right),
+        Division => left / right,
+        Remainder => left % right,
+        _ => return None,
+    })
+}
+
+#[inline]
+pub(crate) fn compare(operator: BinaryOperator, left: f64, right: f64) -> Option<bool> {
+    use BinaryOperator::*;
+
+    Some(match operator {
+        StrictEquality | Equality => left == right,
+        StrictInequality | Inequality => left != right,
+        LessThan => left < right,
+        LessEqualThan => left <= right,
+        GreaterThan => left > right,
+        GreaterEqualThan => left >= right,
+        _ => return None,
+    })
+}
+
 /// Converts to a signed 32-bit integer using JavaScript's `value | 0` rules.
 #[must_use]
 #[inline(always)]
@@ -75,7 +120,23 @@ fn is_whitespace(c: char) -> bool {
 /// `Number(text)`: JavaScript's StringToNumber.
 #[must_use]
 pub(crate) fn string_number(text: &str) -> f64 {
-    let text = text.trim_matches(is_whitespace);
+    // Up to nine decimal digits fit in u32 and convert exactly to f64.
+    if text.len() <= 9
+        && let Ok(value) = text.parse::<u32>()
+    {
+        return f64::from(value);
+    }
+    parse_number(text)
+}
+
+fn parse_number(text: &str) -> f64 {
+    let text = if text.as_bytes().first().is_some_and(u8::is_ascii_graphic)
+        && text.as_bytes().last().is_some_and(u8::is_ascii_graphic)
+    {
+        text
+    } else {
+        text.trim_matches(is_whitespace)
+    };
     match text {
         "" => return 0.0,
         "Infinity" | "+Infinity" => return f64::INFINITY,
@@ -136,10 +197,27 @@ mod tests {
             "nan",
             "infinity",
             "-0x1",
+            "123abc",
             "e5",
             "+",
         ] {
             assert!(string_number(text).is_nan(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn decimal_strings_preserve_number_semantics() {
+        for (text, expected) in [
+            ("0", 0.0_f64),
+            ("000012", 12.0),
+            ("999999999", 999_999_999.0),
+            ("4294967296", 4_294_967_296.0),
+            ("1.25", 1.25),
+            ("-0", -0.0),
+            ("12\u{feff}", 12.0),
+        ] {
+            let actual = string_number(text);
+            assert_eq!(actual.to_bits(), expected.to_bits(), "{text:?}");
         }
     }
 
