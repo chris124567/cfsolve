@@ -1,5 +1,7 @@
 # cfsolve
 
+### December 22, 2026 update: no longer maintained.
+
 cfsolve is a Rust library and command line tool that solves Cloudflare Turnstile
 widgets and challenge pages without a headless browser. It returns a Turnstile
 token for widgets or a `cf_clearance` cookie for challenge pages.
